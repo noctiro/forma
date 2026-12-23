@@ -4,7 +4,7 @@ use super::plan::RenderPlan;
 use forma_assets::{GlyphIndex, RunFont, Sample, SamplePixels};
 use forma_font_compiler::{GlyphStream, HudWriter, RecipeRecorder, Stamp, StampKind};
 use forma_model::{EngineError, Rect};
-use forma_scene::native_metrics;
+use forma_projection::native_metrics;
 pub(super) use visibility::VisibleAction;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

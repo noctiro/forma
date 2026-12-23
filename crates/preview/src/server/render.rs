@@ -65,7 +65,7 @@ struct Live<A: PreviewApp> {
     latest: Option<Arc<String>>,
     // Each serial client may still be fetching patches for its most recent
     // snapshot. Bound retention even for callers that never subscribe to SSE.
-    reads: VecDeque<(u64, u64, PixelSource)>,
+    reads: VecDeque<(u64, u64, bool, PixelSource)>,
     notify: watch::Sender<Notification>,
     initialized: bool,
 }
@@ -97,13 +97,19 @@ impl<A: PreviewApp> Live<A> {
         let json = self.latest.as_ref().ok_or(RequestError::Conflict)?;
         if client != 0 {
             self.reads.retain(|r| r.0 != client);
-            if let Some(revision) = self.session.published_revision()
-                && let Some(source) = self.session.published_pixels()?
-            {
-                if self.reads.len() == MAX_CONNECTIONS {
-                    self.reads.pop_front();
+            if let Some(revision) = self.session.published_revision() {
+                let sources = [
+                    self.session.published_pixels()?,
+                    self.session.pane_source(true).ok(),
+                ];
+                for (i, source) in sources.into_iter().enumerate() {
+                    if let Some(source) = source {
+                        if self.reads.len() == MAX_CONNECTIONS * 2 {
+                            self.reads.pop_front();
+                        }
+                        self.reads.push_back((client, revision, i == 1, source));
+                    }
                 }
-                self.reads.push_back((client, revision, source));
             }
         }
         Ok(Reply::Snapshot(Arc::clone(json)))
@@ -159,6 +165,8 @@ impl<A: PreviewApp> Live<A> {
                 }
             }
             Operation::Pixels {
+                panel,
+                peer,
                 client,
                 visual_revision,
                 region,
@@ -166,13 +174,17 @@ impl<A: PreviewApp> Live<A> {
                 options,
             } => {
                 let source = if self.session.published_revision() == Some(visual_revision) {
-                    self.session.pixel_source()?
+                    self.session.pane_source(peer)?
                 } else {
                     self.reads
                         .iter()
-                        .find(|r| r.0 == client && r.1 == visual_revision)
-                        .map(|r| r.2.clone())
+                        .find(|r| r.0 == client && r.1 == visual_revision && r.2 == peer)
+                        .map(|r| r.3.clone())
                         .ok_or(RequestError::Conflict)?
+                };
+                let source = match panel {
+                    Some(i) => source.panel(i)?,
+                    None => source,
                 };
                 Ok(Reply::Pixels(source.request(region, viewport, options)?))
             }

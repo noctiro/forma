@@ -42,6 +42,8 @@ impl Viewer {
 pub enum UpdateSource {
     /// A mounted animation finished or was cancelled.
     Animation,
+    /// A delayed message owned by a world animation.
+    AnimationTimer,
     /// A delayed message.
     Timer,
     /// A native form submission or cancellation. Dialog buttons use `Input`.
@@ -59,11 +61,32 @@ impl From<&Input> for UpdateSource {
         }
     }
 }
+/// Ownership of a world timer or animation event.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum WorldScope {
+    /// One event for the mount regardless of observer count.
+    Shared,
+    /// Host-assigned group identifier within this mount.
+    Group(u64),
+    /// Personal to one login.
+    Personal(Viewer),
+}
 /// Source of an application message, with no fabricated identity for direct updates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateContext {
     /// A direct call to Store::update.
     Direct,
+    /// A world event independent of a foreground page.
+    World {
+        /// Registered world.
+        surface: SurfaceId,
+        /// Mounted instance.
+        mount: MountId,
+        /// Ownership of this event.
+        scope: WorldScope,
+        /// Event class.
+        source: UpdateSource,
+    },
     /// An event originating from a presentation.
     Mounted {
         /// Initiating viewer.
@@ -82,16 +105,33 @@ impl UpdateContext {
     /// Identify the originating window, if this update came from a mount.
     pub fn window(&self) -> Option<WindowId> {
         match self {
-            Self::Direct => None,
-            Self::Mounted { viewer, mount, .. } => Some(viewer.window(*mount)),
+            Self::Direct
+            | Self::World {
+                scope: WorldScope::Shared | WorldScope::Group(_),
+                ..
+            } => None,
+            Self::World {
+                scope: WorldScope::Personal(viewer),
+                mount,
+                ..
+            }
+            | Self::Mounted { viewer, mount, .. } => Some(viewer.window(*mount)),
         }
     }
 
     /// Get the initiating viewer for a mounted update.
     pub fn viewer(&self) -> Option<Viewer> {
         match self {
-            Self::Direct => None,
-            Self::Mounted { viewer, .. } => Some(*viewer),
+            Self::Direct
+            | Self::World {
+                scope: WorldScope::Shared | WorldScope::Group(_),
+                ..
+            } => None,
+            Self::World {
+                scope: WorldScope::Personal(viewer),
+                ..
+            }
+            | Self::Mounted { viewer, .. } => Some(*viewer),
         }
     }
 }

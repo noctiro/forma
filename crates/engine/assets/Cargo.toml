@@ -13,10 +13,10 @@ workspace = true
 
 [features]
 verify = ["dep:zip"]
-pack = ["verify", "dep:forma-vector", "dep:png", "dep:tempfile"]
+pack = ["verify", "dep:gltf", "dep:image", "dep:glam", "dep:forma-vector", "dep:png", "dep:tempfile"]
 
 [dependencies]
-forma-scene.workspace = true
+forma-projection.workspace = true
 forma-model.workspace = true
 zeno.workspace = true
 forma-vector = { workspace = true, optional = true }
@@ -25,6 +25,9 @@ sha1.workspace = true
 serde = { workspace = true, features = ["rc"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gltf = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+glam = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }

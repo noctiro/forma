@@ -420,7 +420,7 @@ fn host_reduced_motion_isolated_from_shared_tooltip_playback() {
     let index = atlas.index();
     let prepare = |reduced| {
         frames.find(
-            Config::WorldPanel {
+            Config::World {
                 profile,
                 palette: Default::default(),
                 reduced,
@@ -432,7 +432,7 @@ fn host_reduced_motion_isolated_from_shared_tooltip_playback() {
     let reduced = prepare(true);
     assert!(!Arc::ptr_eq(&normal, &reduced));
     for (prepared, expected) in [(normal, Some(Duration::ZERO)), (reduced, None)] {
-        let Frame::WorldPanel(frame) = prepared.finish(index, &[], None).unwrap() else {
+        let Frame::World(frame) = prepared.finish(index, &[], None).unwrap() else {
             unreachable!()
         };
         let shown = frame

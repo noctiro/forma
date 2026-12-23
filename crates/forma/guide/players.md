@@ -54,7 +54,7 @@ fn main() -> Result<(), EngineError> {
     let app = program();
     app.validate()?;
     let mut state = app.store();
-    let _ = state.update(&app, Msg::Ready(true));
+    let _ = state.update(&app, Msg::Ready(true)).expect("model update");
     assert!(state.model().is_empty());
 
     let alex = Viewer { player: PlayerId(1), connection: ConnectionId(10) };
@@ -64,7 +64,7 @@ fn main() -> Result<(), EngineError> {
         session: SessionId(1), source: UpdateSource::Input,
     };
     assert_eq!(event.window(), Some(alex.window(MountId(1))));
-    let _ = state.update_with(&app, Msg::Ready(true), event.clone());
+    let _ = state.update_with(&app, Msg::Ready(true), event.clone()).expect("model update");
     let repeated = state.stage(&app, Msg::Ready(true), event)?;
     assert!(repeated.store.is_none());
     assert_eq!(state.model().len(), 1);
@@ -103,6 +103,6 @@ For an online-only count, remove the player’s entry on disconnect. Changing th
 
 ## Personalize other surfaces
 
-Use `hud_for_viewer` for a personal overlay and `world_panel_for_viewer` for labels or data that depend on the viewer. An interactive personalized board needs `ScrollScope::PerViewer`. A shared board can still use independent scrolling without personalizing its contents.
+Use `hud_for_viewer` for a personal overlay and `world::for_viewer` for player-specific data in a world. Panels automatically follow the observer’s appearance and language.
 
 `native_dialog_for_viewer` and `native_form_for_viewer` receive the viewer when building the page. For translated field labels, use `native_form_localized_for_viewer`. Keep the field keys stable. A form already on screen retains its opening language and bindings. Viewer-specific declarations bypass shared view memoization. Use an ordinary surface when the output is identical for all players.

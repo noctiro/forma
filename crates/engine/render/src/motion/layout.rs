@@ -2,7 +2,7 @@
 use super::{Interpolate, Motion};
 use crate::FramePatch;
 use forma_model::{Affine2, EngineError, Rect};
-use forma_scene::BoxInfo;
+use forma_projection::BoxInfo;
 use std::time::Duration;
 
 /// A transition between resolved boxes, possibly in different views.

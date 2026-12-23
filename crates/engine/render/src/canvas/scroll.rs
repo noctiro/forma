@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 impl<Action> CanvasFrame<Action> {
     /// Frontmost unblocked viewport at a logical point.
-    pub fn scroll_region_at(&self, point: [i32; 2]) -> Option<&forma_scene::ScrollRegion> {
+    pub fn scroll_region_at(&self, point: [i32; 2]) -> Option<&forma_projection::ScrollRegion> {
         let plan = self.plan.as_ref()?;
         plan.scroll_regions.get(InteractionMap(plan).target(point)?)
     }
@@ -29,13 +29,13 @@ impl<Action> CanvasFrame<Action> {
         &self,
         point: [i32; 2],
         delta: [i32; 2],
-    ) -> Option<(&Action, &forma_scene::ScrollRegion)> {
+    ) -> Option<(&Action, &forma_projection::ScrollRegion)> {
         let region = InteractionMap(self.plan.as_ref()?).first(point, delta)?;
         Some((self.bindings.get(region.action?)?, region))
     }
 
     /// All declared regions including those covered by a modal.
-    pub fn declared_scroll_regions(&self) -> &[forma_scene::ScrollRegion] {
+    pub fn declared_scroll_regions(&self) -> &[forma_projection::ScrollRegion] {
         self.plan
             .as_ref()
             .map_or(&[], |p| p.scroll_regions.as_ref())
@@ -48,7 +48,7 @@ impl<Action> CanvasFrame<Action> {
     }
 
     /// Visible viewport bounds and scrolling rules in the active input scope.
-    pub fn scroll_regions(&self) -> impl Iterator<Item = (Rect, &forma_scene::ScrollRegion)> {
+    pub fn scroll_regions(&self) -> impl Iterator<Item = (Rect, &forma_projection::ScrollRegion)> {
         self.plan.iter().flat_map(|p| InteractionMap(p).regions())
     }
 

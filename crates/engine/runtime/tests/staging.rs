@@ -102,9 +102,9 @@ fn read_only_commands_keep_the_snapshot_and_writes_detach_once() {
         Err(EngineError::InvalidState(_))
     ));
     assert_eq!((current.model().total, current.revision()), (5, 0));
-    let _ = current.update(&app, Msg::Inspect);
+    let _ = current.update(&app, Msg::Inspect).unwrap();
     assert_eq!(current.revision(), 0);
-    let _ = current.update(&app, Msg::Add);
+    let _ = current.update(&app, Msg::Add).unwrap();
     assert_eq!((current.model().total, current.revision()), (8, 1));
     assert_eq!(current.model().copies.load(Ordering::Relaxed), 2);
 }
@@ -121,6 +121,94 @@ fn ordinary_reducers_always_write_and_direct_stores_support_non_clone_models() {
     struct Local(u32);
     let local = Program::<Local, ()>::with_context(|| Local(0), |s, (), _| s.0 += 1);
     let mut store = local.store();
-    let _ = store.update(&local, ());
+    let _ = store.update(&local, ()).unwrap();
     assert_eq!(store.model().0, 1);
+}
+
+#[test]
+fn shared_world_event_cannot_open_a_personal_page() {
+    use forma_runtime::{WorldScope, world};
+    let app: Program<u32, ()> = Program::new(
+        || 0,
+        |n, ()| {
+            *n += 1;
+            Effects::from(Command::OpenPage("settings".into()))
+        },
+    )
+    .world("shop", |_| world::item("diamond"))
+    .screen("settings", |_| View::from("settings"));
+    let store = app.store();
+    let event = |scope| UpdateContext::World {
+        surface: "shop".into(),
+        mount: MountId(1),
+        source: UpdateSource::Animation,
+        scope,
+    };
+    assert!(store.stage(&app, (), event(WorldScope::Shared)).is_err());
+    assert!(store.stage(&app, (), event(WorldScope::Group(2))).is_err());
+    assert_eq!(*store.model(), 0);
+    let viewer = Viewer {
+        player: PlayerId(3),
+        connection: ConnectionId(4),
+    };
+    assert!(
+        store
+            .stage(&app, (), event(WorldScope::Personal(viewer)))
+            .is_ok()
+    );
+    let app = app.on_world_animation(|_, _| Some(()));
+    for (source, accepted) in [
+        (UpdateSource::AnimationTimer, false),
+        (UpdateSource::Timer, true),
+    ] {
+        let context = UpdateContext::World {
+            surface: "shop".into(),
+            mount: MountId(1),
+            scope: WorldScope::Personal(viewer),
+            source,
+        };
+        assert_eq!(store.stage(&app, (), context).is_ok(), accepted);
+    }
+}
+
+#[test]
+fn actorless_events_cannot_modify_an_observers_animation_requests() {
+    use forma_runtime::{WorldScope, world};
+    let app: Program<u32, ()> = Program::new(
+        || 0,
+        |value, ()| {
+            *value += 1;
+            Command::Animation(
+                forma_model::AnimationId(forma_model::NodeId::new("row")),
+                forma_model::AnimationCommand::Replay,
+            )
+        },
+    )
+    .world("shop", |_| world::item("diamond"));
+    let store = app.store();
+    for scope in [WorldScope::Shared, WorldScope::Group(1)] {
+        let context = UpdateContext::World {
+            surface: "shop".into(),
+            mount: MountId(42),
+            scope,
+            source: UpdateSource::Animation,
+        };
+        assert!(store.stage(&app, (), context).is_err());
+    }
+    assert_eq!(*store.model(), 0);
+}
+
+#[test]
+fn admission_precedes_the_reducer_and_reads_the_latest_model() {
+    let program: Program<u32, u32> = Program::new(|| 0, |state, value| *state += value)
+        .screen("lobby", |_| View::from("lobby"))
+        .admit_input(|state, _, value| *state + *value <= 1);
+    let store = program.store();
+    let next = store
+        .stage(&program, 1, event(1, 1))
+        .unwrap()
+        .store
+        .unwrap();
+    assert!(next.stage(&program, 1, event(2, 1)).is_err());
+    assert_eq!(*next.model(), 1);
 }

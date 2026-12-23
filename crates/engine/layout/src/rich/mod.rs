@@ -5,7 +5,7 @@ mod paint;
 
 use crate::{Engine, Measure};
 use forma_model::{EngineError, Font, RichText, TextRun, TextSpan, Typography};
-use forma_scene::{Constraint, Paragraph};
+use forma_projection::{Constraint, Paragraph};
 use lines::{Atom, Line};
 pub(super) use paint::TextBox;
 use std::sync::Arc;

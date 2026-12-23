@@ -2,7 +2,7 @@
 //! another mount joins the same model or job.
 use super::{Inbox, sparse};
 use crate::{Key, lock};
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -12,38 +12,46 @@ use std::sync::{
 pub(super) enum Members {
     #[default]
     Empty,
-    One(Key),
-    Many(FxHashSet<Key>),
+    One(Key, usize),
+    Many(FxHashMap<Key, usize>),
 }
 
 impl Members {
     fn insert(&mut self, key: Key) {
         match self {
-            Self::Empty => *self = Self::One(key),
-            Self::One(first) => {
-                if *first != key {
-                    *self = Self::Many([*first, key].into_iter().collect());
+            Self::Empty => *self = Self::One(key, 1),
+            Self::One(first, count) => {
+                if *first == key {
+                    *count += 1;
+                } else {
+                    *self = Self::Many([(*first, *count), (key, 1)].into_iter().collect());
                 }
             }
-            Self::Many(keys) => {
-                keys.insert(key);
-            }
+            Self::Many(keys) => *keys.entry(key).or_default() += 1,
         }
     }
 
     fn remove(&mut self, key: Key) {
         match self {
             Self::Empty => {}
-            Self::One(first) => {
+            Self::One(first, count) => {
                 if *first == key {
-                    *self = Self::Empty;
+                    *count -= 1;
+                    if *count == 0 {
+                        *self = Self::Empty;
+                    }
                 }
             }
             Self::Many(keys) => {
+                let Some(n) = keys.get_mut(&key) else { return };
+                *n -= 1;
+                if *n != 0 {
+                    return;
+                }
                 keys.remove(&key);
                 if keys.len() == 1 {
-                    if let Some(&last) = keys.iter().next() {
-                        *self = Self::One(last);
+                    if let Some((&last, &count)) = keys.iter().next() {
+                        *self = Self::One(last, count);
                     }
                 } else if sparse(keys.len(), keys.capacity()) {
                     keys.shrink_to_fit();
@@ -55,7 +63,7 @@ impl Members {
     pub fn len(&self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::One(_) => 1,
+            Self::One(..) => 1,
             Self::Many(keys) => keys.len(),
         }
     }
@@ -63,8 +71,8 @@ impl Members {
     pub fn for_each(&self, mut visit: impl FnMut(Key)) {
         match self {
             Self::Empty => {}
-            Self::One(key) => visit(*key),
-            Self::Many(keys) => keys.iter().copied().for_each(visit),
+            Self::One(key, _) => visit(*key),
+            Self::Many(keys) => keys.keys().copied().for_each(visit),
         }
     }
 }

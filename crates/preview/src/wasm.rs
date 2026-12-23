@@ -60,8 +60,8 @@ macro_rules! export_wasm {
             /// Reports missing frames, invalid bounds or unresolved resources.
             pub fn pixels(
                 &self,
-                origin_x: u16,
-                origin_y: u16,
+                origin_x: i32,
+                origin_y: i32,
                 width: u16,
                 height: u16,
             ) -> Result<Vec<u8>, String> {

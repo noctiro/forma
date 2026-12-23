@@ -1,0 +1,21 @@
+[package]
+name = "forma-discovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Resource discovery and replay for Forma"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+build = ["forma-render/catalog"]
+
+[dependencies]
+forma-model.workspace = true
+forma-assets.workspace = true
+forma-render.workspace = true
+forma-layout.workspace = true

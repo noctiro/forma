@@ -69,16 +69,16 @@ impl PlayerUi {
             && command != Display::MoveHere
         {
             match command {
-                Display::Width(width) => board.set_width_blocks(width.blocks())?,
+                Display::Width(width) => board.set_scale(width.blocks())?,
                 Display::Audience | Display::Operators => {
                     board.set_access(access(settings.public), access(settings.interactive))?
                 }
                 Display::Distance(distance) => {
                     let pose = board.pose()?;
-                    let yaw = pose.rotation[0] - 180. - previous.angle.degrees();
+                    let yaw = pose.angles()[0] as f32 - 180. - previous.angle.degrees();
                     let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
                     let delta = distance.blocks() - previous.distance.blocks();
-                    let [x, y, z] = pose.position;
+                    let [x, y, z] = pose.position();
                     board.set_position(pumpkin_util::math::vector3::Vector3::new(
                         x - sin * delta,
                         y,
@@ -86,7 +86,7 @@ impl PlayerUi {
                     ))?;
                 }
                 Display::Angle(angle) => {
-                    let [yaw, pitch] = board.pose()?.rotation;
+                    let [yaw, pitch, _] = board.pose()?.angles().map(|v| v as f32);
                     board.set_rotation(yaw - previous.angle.degrees() + angle.degrees(), pitch)?;
                 }
                 _ => {}
@@ -103,10 +103,11 @@ impl PlayerUi {
         let mut center = player.eye_position();
         center.x -= sin * settings.distance.blocks();
         center.z += cos * settings.distance.blocks();
-        let next = ui.place_world_panel(
+        let next = ui.place_world(
             self.host
-                .world_panel("board", &player.world(), center)?
-                .width_blocks(settings.width.blocks())
+                .world("board", &player.world())?
+                .position([center.x, center.y, center.z])
+                .scale(settings.width.blocks())
                 .audience(access(settings.public))
                 .operators(access(settings.interactive))
                 .rotation(yaw + 180. + settings.angle.degrees(), 0.)

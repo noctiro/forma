@@ -11,8 +11,14 @@ pub(crate) use subscribers::{Subscribers, Subscription};
 
 pub(crate) enum Event {
     Input(Interaction),
+    Spatial {
+        key: Key,
+        player: Weak<pumpkin::entity::player::Player>,
+        entity_id: i32,
+        button: forma_model::MouseButton,
+    },
+    CancelPickup(Connection, std::sync::Arc<crate::runtime::Capture>),
     Removed(Key),
-    Detached(crate::WorldPanelId, Connection),
     Left(Connection),
     Ready(Connection),
     Failed(Connection),
@@ -323,6 +329,21 @@ mod tests {
     }
 
     #[test]
+    fn dropping_one_waiter_keeps_the_same_mount_subscribed() {
+        let inbox = Arc::new(Inbox::default());
+        let group = Arc::new(Subscribers::new(&inbox));
+        let key = Key::World(crate::WorldId(1));
+        let first = group.subscribe(key);
+        let second = group.subscribe(key);
+        drop(first);
+        group.wake();
+        assert_eq!(inbox.due(Instant::now()), [(key, Task::Render)]);
+        drop(second);
+        group.wake();
+        assert!(lock(&inbox.0).dirty.is_empty());
+    }
+
+    #[test]
     fn waking_a_group_reads_live_subscriptions_and_skips_empty_groups() {
         let inbox = Arc::new(Inbox::default());
         let group = Arc::new(Subscribers::new(&inbox));
@@ -377,7 +398,7 @@ mod tests {
         let model = Arc::new(Subscribers::new(&inbox));
         let now = Instant::now();
         let count = MAX_RETAINED as u64 * 4;
-        let key = |id| Key::WorldPanel(crate::WorldPanelId(id));
+        let key = |id| Key::World(crate::WorldId(id));
         let jobs: Vec<_> = (0..count)
             .map(|id| {
                 let job = Arc::new(Subscribers::new(&inbox));

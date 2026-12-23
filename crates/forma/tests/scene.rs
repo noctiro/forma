@@ -40,7 +40,7 @@ fn retained_targets_share_long_keys_and_preserve_semantic_text() -> Result<(), E
     assert_eq!(json["label"], label);
     assert_eq!(json["description"], description);
     assert_eq!(
-        &serde_json::from_value::<forma_scene::Semantics>(json).unwrap(),
+        &serde_json::from_value::<forma_projection::Semantics>(json).unwrap(),
         node
     );
     Ok(())
@@ -85,7 +85,7 @@ fn partial_style_and_layer_settings_accept_only_declared_fields() {
 
 #[test]
 fn projected_scenes_require_complete_layout_and_paint_records() {
-    use forma_scene::{LayoutSnapshot, Primitive};
+    use forma_projection::{LayoutSnapshot, Primitive};
 
     let view = Node::new("panel").size(40, 20).bg_rgb(0x102030);
     let scene = Engine::default()
@@ -648,7 +648,7 @@ fn dialog_reuses_baselines_and_click_tiles_at_unseen_positions() {
             menu.stream().bytes,
             menu.stream().component().to_string().len()
         );
-        assert_eq!(menu.exit(), Some(forma_scene::TargetId(0)));
+        assert_eq!(menu.exit(), Some(forma_projection::TargetId(0)));
     }
     assert!(matches!(
         initial.patched(&index, FramePatch::default().visible("moving", false)),

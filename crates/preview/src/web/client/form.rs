@@ -44,7 +44,7 @@ pub(super) fn Fields(ui: Ui) -> impl IntoView {
                         if e.key() == "Escape" && !e.is_composing() { e.prevent_default(); finish(false); }
                     }>
                     <h2 id="form-title">{form.title}</h2>
-                    {form.fields.into_iter().enumerate().map(|(i, field)| field_view(i, field)).collect_view()}
+                    {form.fields.into_iter().enumerate().map(|(i, field)| field_view("form", i, field)).collect_view()}
                     <button type="submit" disabled=move || ui.submitting.get()>{form.submit_label}</button>
                     <button type="button" disabled=move || ui.submitting.get() on:click=move |_| finish(false)>{form.cancel_label}</button>
                 </form>
@@ -54,6 +54,35 @@ pub(super) fn Fields(ui: Ui) -> impl IntoView {
     view! {
         <For each=move || window.get() key=|id| *id children=mount_form/>
     }
+}
+
+/// Show the inactive login's saved draft without registering form actions.
+#[component]
+pub(super) fn PeerFields(ui: Ui) -> impl IntoView {
+    let window = Memo::new(move |_| {
+        ui.snapshot.with(|s| {
+            let peer = s.peer.as_ref()?;
+            peer.form.as_ref().map(|_| peer.window_id())
+        })
+    });
+    let mount = move |window| {
+        ui.snapshot.with_untracked(|s|{
+            let peer=s.peer.as_ref()?;
+            let mut form=peer.form.clone()?;
+            if let Some((_,values))=ui.drafts.with_value(|d|d.get(&window).cloned()) {
+                restore(&mut form,values);
+            }
+            Some(view! {
+                <form lang=peer.locale.clone() dir=peer.direction.clone() inert=true>
+                    <h2>{form.title}</h2>
+                    {form.fields.into_iter().enumerate().map(|(i,field)|field_view("peer-form",i,field)).collect_view()}
+                    <button type="button">{form.submit_label}</button>
+                    <button type="button">{form.cancel_label}</button>
+                </form>
+            })
+        })
+    };
+    view! { <For each=move || window.get() key=|id| *id children=mount/> }
 }
 
 pub(super) fn save_draft(ui: Ui, current: &super::data::Snapshot) {
@@ -104,8 +133,8 @@ fn read(index: usize, field: &FormField) -> Option<FormValue> {
     })
 }
 
-fn field_view(index: usize, field: FormField) -> AnyView {
-    let id = format!("form-field-{index}");
+fn field_view(prefix: &str, index: usize, field: FormField) -> AnyView {
+    let id = format!("{prefix}-field-{index}");
     match field {
         FormField::Toggle { key, label, initial } => view! {
             <div class="form-toggle">

@@ -119,29 +119,6 @@ pub(super) fn CursorLayer(ui: Ui) -> impl IntoView {
             Some(at(frame, point.map(|v| v.floor() as i32)))
         })
     });
-    // A world hint is never a synthetic button. Submit only ownership changes.
-    let world = Memo::new(move |_| {
-        ui.snapshot.with(|s| {
-            (s.presentation == Presentation::WorldPanel).then(|| {
-                let owner = hover.get().and_then(|h| h.owner);
-                // A moving hint may still cover the pointer after its previous
-                // geometry was retired without invalidating any bindings.
-                // A passive viewer must not clear a peer's hover or keep
-                // fighting it with its own stationary pointer.
-                let retry =
-                    (owner.is_some() && s.world_hover.is_none()).then_some(s.visual_revision);
-                (s.generation, owner, retry)
-            })
-        })
-    });
-    Effect::new(move |previous: Option<Option<WorldHover>>| {
-        let (generation, target, retry) = world.get()?;
-        if target != previous.flatten() || retry.is_some() {
-            ui.hover(super::Request::WorldHover { generation, target });
-        }
-        target
-    });
-
     let sim = Memo::new(move |_| {
         if ui.cursor_mode.get() == Mode::Native {
             return None;

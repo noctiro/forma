@@ -4,7 +4,7 @@ use super::CanvasFrame;
 use crate::{Direction, FramePatch, bindings::Slots};
 use forma_assets::GlyphIndex;
 use forma_model::{EngineError, MouseButton, Rect, Shortcut};
-use forma_scene::{Hit, ShortcutRoute, ShortcutScope, SmolStr};
+use forma_projection::{Hit, ShortcutRoute, ShortcutScope, SmolStr};
 use std::sync::Arc;
 
 // Preserve declaration order within a scope, including fallback page bindings.
@@ -147,7 +147,7 @@ impl<Action> CanvasFrame<Action> {
     }
 
     /// Additional hints outside regular input and tooltip targets.
-    pub fn cursor_regions(&self) -> &[forma_scene::CursorRegion] {
+    pub fn cursor_regions(&self) -> &[forma_projection::CursorRegion] {
         &self.targets.cursors
     }
 
@@ -431,7 +431,7 @@ impl<Action> CanvasFrame<Action> {
         let action = match focus {
             Some(index) => {
                 self.target(index).filter(|hit| hit.focusable())?;
-                find(ShortcutScope::Control(forma_scene::TargetId(index)))
+                find(ShortcutScope::Control(forma_projection::TargetId(index)))
                     .or_else(|| find(ShortcutScope::Page))?
             }
             None => find(ShortcutScope::Page)?,

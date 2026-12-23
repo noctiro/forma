@@ -79,22 +79,31 @@ impl<S> Store<S> {
     pub const fn model(&self) -> &S {
         &self.model
     }
-    /// Number of updates that requested a write, saturating at [`u64::MAX`].
+    /// Number of accepted updates that requested a write.
     pub const fn revision(&self) -> u64 {
         self.revision
     }
 
     /// Apply one message synchronously. The caller executes any returned commands.
-    pub fn update<M, E>(&mut self, program: &Program<S, M, E>, message: M) -> Effects<M, E> {
+    /// # Errors
+    /// Fails before invoking the reducer when no more revisions are available.
+    pub fn update<M, E>(
+        &mut self,
+        program: &Program<S, M, E>,
+        message: M,
+    ) -> Result<Effects<M, E>, EngineError> {
         self.update_with(program, message, UpdateContext::Direct)
     }
     /// Update in place without validation. Use [`Self::stage`] for mounted input.
+    /// # Errors
+    /// Fails before invoking the reducer when no more revisions are available.
     pub fn update_with<M, E>(
         &mut self,
         program: &Program<S, M, E>,
         message: M,
         context: UpdateContext,
-    ) -> Effects<M, E> {
+    ) -> Result<Effects<M, E>, EngineError> {
+        let next = self.next_revision()?;
         let mut written = false;
         let mut model = Model(Access::Direct {
             value: &mut self.model,
@@ -102,9 +111,14 @@ impl<S> Store<S> {
         });
         let effects = (program.update)(&mut model, message, context);
         if written {
-            self.revision = self.revision.saturating_add(1);
+            self.revision = next;
         }
-        effects
+        Ok(effects)
+    }
+    fn next_revision(&self) -> Result<u64, EngineError> {
+        self.revision
+            .checked_add(1)
+            .ok_or(EngineError::InvalidState("model revision exhausted"))
     }
 }
 
@@ -124,12 +138,41 @@ impl<S: Clone + 'static> Store<S> {
         message: M,
         context: UpdateContext,
     ) -> Result<StagedUpdate<S, M, E>, EngineError> {
-        let UpdateContext::Mounted { surface, .. } = &context else {
+        let (UpdateContext::Mounted { surface, .. } | UpdateContext::World { surface, .. }) =
+            &context
+        else {
             return Err(EngineError::InvalidState(
                 "staging requires a mounted update",
             ));
         };
         let source = program.surface(surface.as_str())?;
+        if matches!(context, UpdateContext::World { .. })
+            && source.kind() != crate::SurfaceKind::World
+        {
+            return Err(EngineError::InvalidState(
+                "world event requires a world surface",
+            ));
+        }
+        if matches!(
+            context,
+            UpdateContext::Mounted {
+                source: crate::UpdateSource::Input | crate::UpdateSource::NativeForm,
+                ..
+            }
+        ) && let Some(allow) = &program.admission
+            && !allow(self.model(), &context, &message)
+        {
+            return Err(EngineError::InvalidState("input rejected by application"));
+        }
+        let scheduled = program.handles_world_animation()
+            && matches!(
+                context,
+                UpdateContext::World {
+                    source: crate::UpdateSource::Animation | crate::UpdateSource::AnimationTimer,
+                    ..
+                }
+            );
+        let actor = context.viewer();
         let mut replacement = None;
         let mut model = Model(Access::Staged {
             original: &self.model,
@@ -138,12 +181,53 @@ impl<S: Clone + 'static> Store<S> {
         });
         let effects = (program.update)(&mut model, message, context);
         effects.validate_for(program, source)?;
+        if scheduled
+            && program.world_effect.is_none()
+            && effects
+                .as_slice()
+                .iter()
+                .any(|cmd| matches!(cmd, crate::Command::External(_)))
+        {
+            return Err(EngineError::InvalidState("missing world effect handler"));
+        }
+        if (scheduled || actor.is_none())
+            && effects
+                .as_slice()
+                .iter()
+                .any(|c| !matches!(c, crate::Command::After(..) | crate::Command::External(_)))
+        {
+            return Err(EngineError::InvalidState(
+                "command requires an initiating viewer",
+            ));
+        }
         Ok(StagedUpdate {
-            store: replacement.map(|model| Self {
-                model,
-                revision: self.revision.saturating_add(1),
-            }),
+            store: match replacement {
+                Some(model) => Some(Self {
+                    model,
+                    revision: self.next_revision()?,
+                }),
+                None => None,
+            },
             effects,
         })
     }
+}
+
+#[test]
+fn exhausted_revision_cannot_mutate_the_live_model() {
+    let app = Program::with_model(
+        || 0u8,
+        |model, (), _| {
+            *model.write() += 1;
+            Effects::<()>::none()
+        },
+    );
+    let mut store = Store {
+        model: 0u8,
+        revision: u64::MAX - 1,
+    };
+    let _ = store.update(&app, ()).unwrap();
+    assert!(store.update(&app, ()).is_err());
+    assert_eq!(store.revision(), u64::MAX);
+    assert_eq!(*store.model(), 1);
 }

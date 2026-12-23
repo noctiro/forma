@@ -2,7 +2,7 @@ use super::{Glyphs, Pen};
 use crate::GlyphStyle;
 use forma_assets::{GlyphIndex, GlyphTransaction, RunFont, positioning::Material};
 use forma_model::{EngineError, NativeAsset, Profile, Rect};
-use forma_scene::Primitive;
+use forma_projection::Primitive;
 
 /// Ordered glyph placements that can be replayed with a new offset or clip.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -254,7 +254,7 @@ impl<'transaction, 'atlas> RecipeRecorder<'transaction, 'atlas> {
             self.0.draw(item)?;
             let end = self.stamps();
             if start < end
-                && matches!(item.op, forma_scene::DrawOp::NativeAsset { .. })
+                && matches!(item.op, forma_projection::DrawOp::NativeAsset { .. })
                 && let Some(recipe) = &mut self.0.recipe
             {
                 recipe.0[end - base - 1].hide_unsupported =

@@ -1,6 +1,8 @@
 //! The simulation commits actions once. Publication can be retried independently.
 
 mod background;
+mod comparison;
+use comparison::Companion;
 mod frame;
 mod input;
 mod pixels;
@@ -29,6 +31,8 @@ use std::{sync::Arc, time::Duration};
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SessionInfo<Title> {
+    #[serde(default)]
+    pub models: Arc<forma_assets::models::ModelCatalog>,
     pub post: Arc<crate::post::Resources>,
     pub players: usize,
     pub title: Title,
@@ -74,6 +78,7 @@ struct PublishedFrame<A: PreviewApp> {
     surface: PreviewSurface<A::Action>,
     window: WindowId,
     interaction_revision: u64,
+    world_input: Option<forma_runtime::world::WorldInput>,
     downloads: Option<Box<PublishedDownloads<A::Local>>>,
     elapsed: Duration,
     locale: forma_i18n::Localizer,
@@ -181,7 +186,7 @@ impl<A: PreviewApp> Connection<A> {
         self.frame.as_mut().map(|f| &mut f.surface)
     }
     fn park(&mut self, hover: Option<crate::WorldHover>) {
-        if let Some(PreviewSurface::WorldPanel(frame)) = self.surface() {
+        if let Some(frame) = self.surface().and_then(PreviewSurface::panel) {
             self.hover = hover
                 .and_then(crate::WorldHover::control)
                 .and_then(|id| frame.target(id))
@@ -212,6 +217,8 @@ pub struct PreviewSession<A: PreviewApp> {
     visual_time: Duration,
     shared_advanced: Duration,
     background: background::Background<A>,
+    companion: Option<Box<Companion<A>>>,
+    rendering_peer: bool,
     capture: Option<Capture>,
     pressed: Option<usize>,
     player: usize,
@@ -278,6 +285,8 @@ impl<A: PreviewApp> PreviewSession<A> {
             visual_time: Duration::ZERO,
             shared_advanced: Duration::ZERO,
             background: background::Background::new(),
+            companion: None,
+            rendering_peer: false,
             capture: None,
             pressed: None,
             player: 0,
@@ -311,6 +320,9 @@ impl<A: PreviewApp> PreviewSession<A> {
     /// # Errors
     /// Rejects unknown players, outstanding staged frames or a failed drag cancellation.
     pub fn switch_player(&mut self, slot: usize) -> Result<(), String> {
+        if self.compared_player() == Some(slot) {
+            return self.focus_companion();
+        }
         self.select_player(slot, PlayerChange::Switch)
     }
     /// End a connection and discard its local navigation and timers. If this
@@ -321,6 +333,15 @@ impl<A: PreviewApp> PreviewSession<A> {
     pub fn disconnect(&mut self, slot: usize) -> Result<(), String> {
         if self.has_pending_action() || slot >= self.app.player_count() {
             return Err("invalid player disconnect".into());
+        }
+        if self.compared_player() == Some(slot) {
+            self.companion = None;
+            return Ok(());
+        }
+        if slot == self.player && self.companion.is_some() {
+            self.focus_companion()?;
+            self.companion = None;
+            return Ok(());
         }
         if slot == self.player {
             let next = self
@@ -339,6 +360,9 @@ impl<A: PreviewApp> PreviewSession<A> {
     /// # Errors
     /// Rejects unknown players, outstanding staged frames or a failed drag cancellation.
     pub fn reconnect(&mut self, slot: usize) -> Result<(), String> {
+        if self.compared_player() == Some(slot) {
+            self.focus_companion()?;
+        }
         self.select_player(slot, PlayerChange::Reconnect)
     }
     fn has_pending_action(&self) -> bool {
@@ -431,7 +455,7 @@ impl<A: PreviewApp> PreviewSession<A> {
     pub(crate) fn wheel_target(&self, point: [i32; 2]) -> Option<&str> {
         let region = match self.active.surface()? {
             PreviewSurface::Screen(frame) => frame.scroll_region_at(point)?,
-            PreviewSurface::WorldPanel(frame) => frame.scroll_region_at(point)?,
+            PreviewSurface::World(frame) => frame.active()?.scroll_region_at(point)?,
             _ => return None,
         };
         Some(&region.key)
@@ -498,6 +522,7 @@ impl<A: PreviewApp> PreviewSession<A> {
     pub(crate) fn describe<'a, Title: From<&'a str>>(&'a self) -> SessionInfo<Title> {
         SessionInfo {
             post: Arc::clone(&self.bundle.post),
+            models: Arc::clone(&self.bundle.models),
             players: self.app.player_count(),
             title: self.app.title().into(),
             entries: self.app.entries(),
@@ -561,6 +586,12 @@ impl<A: PreviewApp> PreviewSession<A> {
         let window = self.window();
         let shared_was_idle = self.app.shared_deadline(&self.shared).is_none();
         let mut shared_changed = self.active.advance(now, &mut self.shared);
+        if let Some(peer) = &mut self.companion {
+            if shared_changed {
+                peer.active.resume(&self.shared, now);
+            }
+            shared_changed |= peer.active.advance(now, &mut self.shared);
+        }
         let elapsed = now.saturating_sub(self.shared_advanced);
         if !shared_was_idle
             && self
@@ -588,7 +619,10 @@ impl<A: PreviewApp> PreviewSession<A> {
         let bindings_changed = previous != self.active.local.interaction_revision();
         let feedback = self.active.surface().is_some_and(|s| match s {
             PreviewSurface::Screen(frame) => frame.next_interaction_change().is_some(),
-            PreviewSurface::WorldPanel(frame) => frame.next_interaction_change().is_some(),
+            PreviewSurface::World(world) => world
+                .panels
+                .iter()
+                .any(|(_, p)| p.next_interaction_change().is_some()),
             _ => false,
         });
         self.pending = Some(if self.window() != window {
@@ -714,6 +748,7 @@ impl<A: PreviewApp> PreviewSession<A> {
 
     /// Stage the original application state and invoke [`PreviewApp::on_reset`].
     pub fn reset(&mut self) {
+        self.companion = None;
         self.background = background::Background::new();
         self.clear_input();
         self.player = 0;

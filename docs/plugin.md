@@ -107,7 +107,9 @@ ui.open_page(player, settings.page("audio")?)?;
 | --- | --- | --- |
 | Screen, native dialog or native form | `ui.open_page(player, host.page(id)?)?` | `PageHandle` |
 | HUD | `ui.show_hud(player, host.hud(id)?)?` | `HudHandle` |
-| World panel | `ui.place_world_panel(host.world_panel(id, world, center)?)?` | `WorldPanelHandle` |
+| World | `ui.place_world(host.world(id, world)?.position(center))?` | `WorldHandle` |
+
+Keep the placement handle for the entire world. Physical canvas and display IDs can change during rendering. Application messages from embedded controls and spatial objects use the placement's mount identity. Use the panel namespace to address one control. A plugin sharing a host must release its own captures and placements on shutdown. Build and deploy the host and business plugins together, since matching release identifiers alone cannot verify the Rust layout.
 
 For a scoreboard, create one host for the match and share it across players. See [player sessions](player-sessions.md) for player preferences, world panels, page handles and timers.
 

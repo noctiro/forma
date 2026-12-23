@@ -905,7 +905,10 @@ mod tests {
         let path = output.path();
         let mut atlas = Atlas::default();
         let target = forma_model::StaticLayerRef::new("test:panel", 8, 8);
-        atlas.register_layer(&target, forma_scene::StaticLayer::bake(&target, vec![])?)?;
+        atlas.register_layer(
+            &target,
+            forma_projection::StaticLayer::bake(&target, vec![])?,
+        )?;
         atlas.enable_vectors(crate::VectorSupport::all())?;
         atlas.export(path, [104, 0])?;
         let marker = path.join("pack/forma.index.sha1");

@@ -3,7 +3,7 @@ use forma_assets::GlyphIndex;
 use forma_font_compiler::RecipeRecorder;
 use forma_layout::recompose;
 use forma_model::{Affine2, DisplayList, EngineError};
-use forma_scene::Semantics;
+use forma_projection::Semantics;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Edits to retained layers keyed by their resolved paths.
@@ -341,7 +341,7 @@ impl RenderPlan {
                 // Release each intermediate before allocating the next representation.
                 drop(list);
                 for item in &mut items {
-                    if let forma_scene::DrawOp::Image { animation, .. } = &mut item.op {
+                    if let forma_projection::DrawOp::Image { animation, .. } = &mut item.op {
                         *animation = None;
                     }
                     crate::images::prepare_item(

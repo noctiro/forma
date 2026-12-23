@@ -4,8 +4,8 @@ use crate::motion::{Interpolate, Rgb};
 use forma_assets::GlyphIndex;
 use forma_font_compiler::RecipeRecorder;
 use forma_model::{EngineError, Motion, Rect};
-use forma_scene::{DrawOp, Primitive};
-use forma_scene::{SmolStr, StatePaint};
+use forma_projection::{DrawOp, Primitive};
+use forma_projection::{SmolStr, StatePaint};
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -309,7 +309,7 @@ impl States {
         &mut self,
         owner: &str,
         key: &str,
-        motion: &forma_scene::TooltipMotion,
+        motion: &forma_projection::TooltipMotion,
         index: usize,
         items: &[Primitive],
         clip: Rect,

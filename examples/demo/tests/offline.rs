@@ -163,12 +163,40 @@ fn navigation_and_choices_publish_their_current_state() {
     let second = support::render(&mut session);
     assert_ne!(first_window, session.window());
     assert!(can_remove(&second));
+    session.open(entry("showroom")).unwrap();
+    let showroom = support::render(&mut session);
+    assert_eq!(
+        nodes(&showroom).filter(|n| n["role"] == "Button").count(),
+        2
+    );
+    session.open(entry("match")).unwrap();
+    let second = support::render(&mut session);
     support::click(&mut session, &second, remove);
     session.switch_player(0).unwrap();
     let restored = support::render(&mut session);
     assert_eq!(session.window(), first_window);
     assert_eq!(restored["entry"], entry("match"));
     assert!(!can_remove(&restored));
+
+    session.reset();
+    session.open(entry("showroom")).unwrap();
+    support::render(&mut session);
+    session.compare(Some(1)).unwrap();
+    support::render(&mut session);
+    session.advance(2000).unwrap();
+    support::render(&mut session);
+    session.open(entry("match")).unwrap();
+    let match_view = support::render(&mut session);
+    let scored = support::click(&mut session, &match_view, |n| {
+        n["target"]["action"]["Score"] == "North"
+    });
+    let reset = support::click(&mut session, &scored, remove);
+    assert!(reset["peerError"].is_null(), "{}", reset["peerError"]);
+    session.open(entry("showroom")).unwrap();
+    let scene = support::render(&mut session);
+    let rotation = &scene["world"]["objects"][3]["rotation"];
+    assert!(rotation.is_array());
+    assert_eq!(rotation, &scene["peer"]["world"]["objects"][3]["rotation"]);
 }
 
 #[cfg(test)]

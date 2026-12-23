@@ -40,12 +40,12 @@ pub(crate) struct PageId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct HudId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct WorldPanelId(pub u64);
+pub(crate) struct WorldId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Key {
     Page(PageId),
     Hud(HudId),
-    WorldPanel(WorldPanelId),
+    World(WorldId),
 }
 
 pub(crate) struct Interaction {

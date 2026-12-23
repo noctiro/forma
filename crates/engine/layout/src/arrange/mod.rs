@@ -1,6 +1,6 @@
 use crate::{Engine, Measure};
 use forma_model::{Align, EngineError, Layout, Node, Paint, Rect, Size, Style, TrackLimit};
-use forma_scene::Constraint;
+use forma_projection::Constraint;
 use std::collections::HashMap;
 
 mod flex;
@@ -175,7 +175,7 @@ impl<'engine, 'registry> Solver<'engine, 'registry> {
         Ok(width)
     }
 
-    fn content_width(&mut self, view: &Node, minimum: bool) -> Result<i32, EngineError> {
+    pub(crate) fn content_width(&mut self, view: &Node, minimum: bool) -> Result<i32, EngineError> {
         let style = &view.style;
         let natural = match (style.width, style.height, style.constraints.aspect_ratio) {
             (Size::Px(value), ..) => i32::from(value),
@@ -282,7 +282,7 @@ impl<'engine, 'registry> Solver<'engine, 'registry> {
         Ok(metrics)
     }
 
-    fn resolved_height(
+    pub(crate) fn resolved_height(
         &mut self,
         view: &Node,
         available: i32,

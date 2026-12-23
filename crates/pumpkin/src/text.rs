@@ -174,7 +174,7 @@ pub(crate) fn write_feedback(
     marks: &[(char, u32)],
     out: &mut impl NbtWriteHelper,
 ) -> pumpkin_nbt::serializer::Result<()> {
-    use forma::scene::SmolStr;
+    use forma::projection::SmolStr;
     use forma_render::{HUD_BACK, HUD_FORWARD, spacing};
     if marks.is_empty() {
         out.write_u8(STRING_ID)?;

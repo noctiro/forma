@@ -1,6 +1,6 @@
 use crate::arrange::LIMIT;
 use forma_model::{EngineError, Node, Rect, Typography};
-use forma_scene::{Constraint, Paragraph, TextCatalog, TextKey};
+use forma_projection::{Constraint, Paragraph, TextCatalog, TextKey};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Intrinsic size and optional text alignment reference for a custom layout.
@@ -129,9 +129,9 @@ pub struct Engine<'registry> {
     /// Registered pixel resources, if bound.
     pub pixels: Option<&'registry dyn forma_model::PixelCatalog>,
     /// Read-only metrics selected by the active resource pack.
-    pub native_fonts: forma_scene::native_metrics::NativeFonts,
+    pub native_fonts: forma_projection::native_metrics::NativeFonts,
     /// Precomputed decoration available to this projection.
-    pub layers: Option<&'registry forma_scene::StaticLayers>,
+    pub layers: Option<&'registry forma_projection::StaticLayers>,
     /// Named strategies selected by [`forma_model::Layout::Custom`].
     pub custom: BTreeMap<String, &'registry dyn CustomLayout>,
     /// Provider used when the engine needs prepared text.
@@ -154,8 +154,8 @@ impl<'registry> Engine<'registry> {
     /// Borrow packaged decorations for a projection without coupling layout to the atlas.
     pub fn with_resources<'a>(
         &'a self,
-        layers: &'a forma_scene::StaticLayers,
-        native_fonts: &forma_scene::native_metrics::NativeFonts,
+        layers: &'a forma_projection::StaticLayers,
+        native_fonts: &forma_projection::native_metrics::NativeFonts,
     ) -> Engine<'a> {
         Engine {
             custom: self.custom.clone(),

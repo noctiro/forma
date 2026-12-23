@@ -20,6 +20,7 @@ use std::{
 #[derive(Clone, Copy)]
 enum Request {
     Open(DemoPage),
+    Showroom,
     Clear,
 }
 
@@ -28,14 +29,14 @@ struct PlayerUi {
     host: ProgramHost<Score, matchday::Message>,
     score: Option<HudHandle>,
     music: Option<surfaces::Playback>,
-    board: Option<WorldPanelHandle>,
+    board: Option<WorldHandle>,
 }
 impl PlayerUi {
     fn clear(&mut self) -> Result<(), Error> {
         // Attempt every close even if another surface failed to detach.
         let score = self.score.as_ref().map_or(Ok(()), HudHandle::close);
         let music = self.music.as_ref().map_or(Ok(()), |m| m.handle.close());
-        let board = self.board.as_ref().map_or(Ok(()), WorldPanelHandle::close);
+        let board = self.board.as_ref().map_or(Ok(()), WorldHandle::close);
         let mut next = self.session.read(Clone::clone);
         self.refresh(&mut next.demo);
         if self.music.is_none() {
@@ -57,7 +58,7 @@ struct Showcase {
 impl Showcase {
     fn request(&self, player: &Player, request: Request) -> Result<(), Error> {
         let user = Connection::of(player)?;
-        let Request::Open(page) = request else {
+        if matches!(request, Request::Clear) {
             let slot = self
                 .players
                 .lock()
@@ -71,7 +72,7 @@ impl Showcase {
             }
             return Ok(());
         };
-        if page == DemoPage::Match {
+        if matches!(request, Request::Open(DemoPage::Match)) {
             self.ui.open_page(player, self.score.page("match")?)?;
             return Ok(());
         }
@@ -91,7 +92,28 @@ impl Showcase {
                 }),
         );
         let mut views = slot.lock().map_err(|_| Error::Poisoned("player UI"))?;
-        session::open(&self.ui, player, &slot, &mut views, page)
+        match request {
+            Request::Open(page) => session::open(&self.ui, player, &slot, &mut views, page),
+            Request::Showroom => {
+                if !self.ui.prepare(player)? {
+                    return Err(Error::Unavailable("resource pack"));
+                }
+                let yaw = player.rotation().0;
+                let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+                let center = player.eye_position();
+                let placement = self
+                    .score
+                    .world("showroom", &player.world())?
+                    .position([center.x - 2.5 * sin, center.y, center.z + 2.5 * cos])
+                    .rotation(yaw + 180., 0.);
+                let next = self.ui.place_world(placement)?;
+                if let Some(old) = views.board.replace(next) {
+                    old.close()?;
+                }
+                Ok(())
+            }
+            Request::Clear => Ok(()),
+        }
     }
 
     fn leave(&self, user: Connection) {

@@ -23,22 +23,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone)]
-pub(super) struct ViewerMotion {
-    pub view: Arc<Declaration>,
-    pub tracks: Option<Arc<Tracks>>,
-    pub due: Option<Instant>,
-    pub plan: Arc<forma_render::motion::MotionPlan>,
-}
 pub(super) struct Mount {
     pub key: Key,
+    pub owner: Key,
     pub user: Option<Connection>,
     pub player: Weak<Player>,
     pub surface: Surface,
     pub phase: Phase,
     reader: Option<Reader>,
     pub actions: Option<Arc<dyn Actions>>,
-    pub personal: std::collections::HashMap<Connection, Arc<dyn Actions>>,
     pub failed: bool,
     pub shown: bool,
     _subscription: Option<Subscription>,
@@ -50,7 +43,6 @@ pub(super) struct Mount {
     // Invalidate work staged outside the lock when a newer render or a
     // handle operation wins the race to publish.
     pub(super) version: u64,
-    pub(super) viewer_tracks: std::collections::HashMap<Connection, ViewerMotion>,
     tracks: Tracks,
     overrides: FramePatch,
     plan: forma_render::motion::MotionPlan,
@@ -74,6 +66,7 @@ impl Mount {
     ) -> Result<Self, Error> {
         Ok(Self {
             key,
+            owner: key,
             surface,
             user: player.map(Connection::of).transpose()?,
             player: player.map(crate::owner).transpose()?.unwrap_or_default(),
@@ -84,14 +77,12 @@ impl Mount {
             source: None,
             pending: None,
             superseded: 0,
-            viewer_tracks: Default::default(),
             version: 0,
             target: None,
             tracks: Tracks::default(),
             overrides: FramePatch::default(),
             plan: Default::default(),
             actions: None,
-            personal: Default::default(),
             failed: false,
             shown: true,
             last: None,
@@ -102,7 +93,7 @@ impl Mount {
             return false;
         }
         match (&self.surface, self.key, self.user) {
-            (Surface::WorldPanel { .. }, Key::WorldPanel(id), _) => rt.panels.active(id),
+            (Surface::World { .. }, Key::World(id), _) => rt.panels.active(id),
             (Surface::Hud { mode, .. }, _, Some(user)) => rt.compositor.visible(user, *mode),
             _ => true,
         }
@@ -146,16 +137,11 @@ impl Mount {
                     },
                 )?;
             }
-            (
-                Key::WorldPanel(id),
-                Surface::WorldPanel { options, .. },
-                Frame::WorldPanel(frame),
-            ) => {
+            (Key::World(id), Surface::World { options, .. }, Frame::World(frame)) => {
                 if live {
                     rt.panels.update(id, Arc::clone(frame), rebind, &rt.index)?;
                 } else {
-                    rt.panels
-                        .mount(id, options.clone(), Arc::clone(frame), rt.route(self.key)?)?;
+                    rt.panels.mount(id, options.clone(), Arc::clone(frame))?;
                 }
             }
             (Key::Page(id), surface, frame) => {
@@ -239,13 +225,6 @@ impl Mount {
                     }
                 }
             }
-            (Key::WorldPanel(id), Surface::WorldPanel { options, .. })
-                if options.scope == forma_runtime::ScrollScope::Shared =>
-            {
-                if let Some(p) = publication {
-                    rt.panels.published(id, p)?;
-                }
-            }
             _ => {}
         }
         Ok(())
@@ -305,7 +284,7 @@ impl Mount {
     pub(super) fn motion_policy(&self) -> forma_render::motion::MotionPolicy {
         use forma_render::motion::MotionPolicy as Policy;
         match &self.surface {
-            Surface::WorldPanel { options, .. } => options.motion,
+            Surface::World { options, .. } => options.motion,
             Surface::Screen { motion, .. } if motion.reduced => Policy::Reduced,
             Surface::NativeDialog {
                 mode: forma_model::NativeDialogMode::Snapshot,
@@ -331,7 +310,7 @@ impl Mount {
         self.shown = shown;
         if self.phase.started().is_some() {
             let result = match self.key {
-                Key::WorldPanel(id) => rt.panels.configure(id, |o| o.shown = shown),
+                Key::World(id) => rt.panels.configure(id, |o| o.shown = shown),
                 Key::Hud(_) => self.publish(
                     rt,
                     self.latest.as_ref().ok_or(Error::Expired)?.frame()?,
@@ -356,7 +335,7 @@ impl Mount {
         // subsequent packet (such as the selected post effects) fails.
         if matches!(self.phase, Phase::Starting { .. } | Phase::Live { .. }) {
             match (self.key, &self.surface) {
-                (Key::WorldPanel(id), _) => rt.panels.remove(id),
+                (Key::World(id), _) => rt.panels.remove(id),
                 (Key::Hud(id), Surface::Hud { order, .. }) => {
                     if let Ok(player) = self.player() {
                         rt.compositor.remove(&player, *order, id)?;

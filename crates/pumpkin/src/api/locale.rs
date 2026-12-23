@@ -1,6 +1,6 @@
 //! Locale preferences live with the application client, never the shared server runtime.
 use super::{Client, Forma};
-use crate::{Connection, Error, Key, lock, schedule::Task};
+use crate::{Connection, Error, lock, schedule::Task};
 use forma_i18n::{Catalog, LocalePreference, Localizer};
 use forma_runtime::Viewer;
 use pumpkin::entity::player::Player;
@@ -144,22 +144,6 @@ impl Client {
         for (key, slot) in self.for_player(user) {
             if !matches!(lock(&slot).surface, super::spec::Surface::NativeForm(_)) {
                 self.inbox.schedule(key, Task::Render, now);
-            }
-        }
-        let Ok(rt) = self.runtime() else { return };
-        let panels: Vec<_> = lock(&self.mounts)
-            .keys()
-            .filter_map(|k| {
-                if let Key::WorldPanel(id) = k {
-                    Some(*id)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for id in panels {
-            if rt.panels.invalidate_locale(id, user) {
-                lock(&self.pending_viewers).insert((id, user));
             }
         }
     }

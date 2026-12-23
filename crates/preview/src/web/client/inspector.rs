@@ -5,8 +5,8 @@ use super::{
     preference, save,
 };
 use forma_model::{Insets, Rect};
+use forma_projection::BoxInfo;
 use forma_render::Damage;
-use forma_scene::BoxInfo;
 use leptos::prelude::*;
 
 pub(super) fn choose(ui: Ui, key: String) {
@@ -281,6 +281,17 @@ pub(super) fn Inspector(ui: Ui, layers: Memo<Vec<Layer>>) -> impl IntoView {
         ui.info
             .with_value(|info| info.entries.get(index).and_then(|e| e.route.clone()))
     };
+    let report = RwSignal::new(None::<String>);
+    let mut inspected = None;
+    Effect::new(move |_| {
+        ui.snapshot.with(|s| {
+            let key = (s.player, s.connection, s.mount, s.entry);
+            if inspected != Some(key) || s.world_inspection.is_some() {
+                inspected = Some(key);
+                report.set(s.world_inspection.clone());
+            }
+        })
+    });
     let downloads = ui.field(|s| &s.downloads);
     let metrics = move || {
         ui.snapshot.with(|s| {
@@ -316,6 +327,10 @@ pub(super) fn Inspector(ui: Ui, layers: Memo<Vec<Layer>>) -> impl IntoView {
             <section>
                 <h2>"Inspector"</h2>
                 <code id="route" hidden=move || route().is_none()>{route}</code>
+                <div hidden=move || ui.snapshot.with(|s| s.world.is_none())>
+                    <p>"Ctrl-click the scene to inspect a snapshot."</p>
+                    <pre id="world-inspection" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto">{move || report.get()}</pre>
+                </div>
                 <label for="inspect-box">"Layout box"</label>
                 <select id="inspect-box" disabled=move || layers.with(Vec::is_empty)
                     prop:value=move || ui.selected.get() on:change=move |e| choose(ui, event_target_value(&e))>

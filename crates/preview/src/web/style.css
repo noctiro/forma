@@ -201,3 +201,12 @@ dd { text-align: end }
 #history { overflow-wrap: anywhere }
 
 .select-wrap[hidden]{display:none}
+
+.viewport.comparing { gap: 14px; padding-block-start: 40px }
+.viewport.comparing.reverse { flex-direction: row-reverse }
+.viewport.comparing > article { inline-size: calc(50% - 7px) !important; min-inline-size: 0 }
+.viewport.comparing .active-pane { outline: 2px solid var(--accent); outline-offset: 3px }
+.player-label { position: absolute; inset-block-end: calc(100% + 9px); inset-inline-start: 0; font-size: 12px; white-space: nowrap }
+#peer-image { display: block; inline-size: 100% }
+#focus-peer { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; padding: 0; background: transparent; border: 1px solid var(--line) }
+#focus-peer:hover, #focus-peer:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }

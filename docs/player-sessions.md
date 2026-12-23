@@ -9,7 +9,7 @@ Choose who owns the data when you create a `ProgramHost`. Choose who can see and
 | Keep settings private | [Create a host for each player](plugin.md#mount-a-program) and reuse it when they reopen the page. |
 | Share a score | [Create one host](#reuse-work-across-players) and mount its views for multiple players. |
 | Personalize a shared view | Select a [theme](#player-appearance) and [language](#player-languages) for each viewer. |
-| Let players scroll independently | Set the [world panel’s scroll scope](#scrollable-world-panels) to `PerViewer`. |
+| Let players scroll independently | Use a [managed viewport](#scrollable-world-panels) in the panel. |
 | Control a mounted surface | Use [handles](#direct-screens-and-handles) and [timers](#page-lifetime-and-timers). |
 | Understand update traffic | Check [what Minecraft receives](#what-minecraft-receives) for each surface. |
 
@@ -21,16 +21,16 @@ For shared state, create one host when the plugin loads and keep it in plugin st
 let host = ui.program(matchday::program())?;
 ui.open_page(player, host.page("match")?)?;
 let hud = ui.show_hud(player, host.hud("score")?)?;
-let board = ui.place_world_panel(host.world_panel("board", &player.world(), center)?.width_blocks(3.6))?;
+let board = ui.place_world(host.world("board", &player.world())?.position(center).scale(3.6))?;
 ```
 
-The page belongs to a player. The board belongs to a world and its position is the center of the panel. Configure rotation, audience and operator access before placement. See [world placement](../examples/demo/src/plugin/surfaces.rs) and [world interaction rules](rendering.md#world-panels).
+The page belongs to a player. The board belongs to a world. Its placement defines the origin of the hierarchy. A single untranslated panel is centered there. Configure rotation, audience and operator access before placement. See [world placement](../examples/demo/src/plugin/surfaces.rs) and [world interaction rules](rendering.md#world-panels).
 
 The match uses `Program::with_model` so opening or closing the editor leaves other players’ HUDs idle. A score change calls `write()` and the host schedules subscribed views after validating the commands. Use `read()` when a decision depends on the score. Repeated writes within one update share a single working copy.
 
 Use `ui.program_with(program, handler)?` for server-specific effects. The handler receives an `EventContext` and the typed effect. Use `Workbench::program_with` to simulate the same operation in a preview.
 
-Use `ProgramHost::filter_messages` before creating any mounts to check player permissions on each message. Returning `false` skips the update and its effects. This covers actions reached from panels, screens, forms and timers. Visibility, panel input and modifying the underlying model are independent decisions. `WorldPanelHandle::set_access` changes visibility and panel operators in one update.
+Use `ProgramHost::filter_messages` before creating any mounts to check player permissions on each message. Returning `false` skips the update and its effects. This covers actions reached from panels, screens, forms and timers. Visibility, panel input and modifying the underlying model are independent decisions. `WorldHandle::set_access` changes visibility and panel operators in one update.
 
 ### Reuse a view declaration
 
@@ -59,11 +59,17 @@ Each mount keeps its own session. Changing the shared model updates its subscrib
 
 Register presets and a pure `theme_for_viewer` selector on the program used for both packaging and mounting. The [themes example](../examples/themes/src/lib.rs) uses `PlayerId` for a setting that survives reconnects while the model is alive. Store it in plugin data to keep it across server restarts. A shared declaration requires matching theme preferences as well as equivalent sessions and model snapshots.
 
-Public world panels keep one base appearance. Hover, press and tooltip changes are private to the viewer. Use `world_panel_for_viewer` to change the underlying theme or content per player. Equip the resource pack with the fonts and images used by every registered preset.
+Every panel follows its observer’s language, theme and accessibility preferences. Hover, press and tooltip changes stay private. Include fonts and images for every registered preset in the resource pack.
+
+## Validate an application action
+
+Use `Program::admit_input` for a rule that depends on the application model and should run in both hosts. The predicate receives the current model, update context and borrowed message. A false result rejects staging before the reducer writes state. A rejected drop leaves the object held while its source remains valid. Timers and animation notifications have separate lifetimes and skip this predicate.
+
+Use the connection from the context for permissions. Treat a typed payload as an object reference and check that it is still movable. A plugin can also apply its server-side message filter before staging. See [world ownership](world-architecture.md#ownership-and-lifetime).
 
 ## Scrollable world panels
 
-Pass `WorldPanelOptions::interactive(profile, ScrollScope::PerViewer)` to `Program::world_panel` to give each connection an independent viewport. A plain `Profile` selects `ScrollScope::Shared`. Both modes share the application model. Hints stay private to the viewer. The [component guide](../crates/forma/guide/scrolling.md) includes a complete roster example.
+Each connection has an independent viewport. The [component guide](../crates/forma/guide/scrolling.md) includes a complete roster example.
 
 The adapter checks pack readiness, visibility, operator access, reach, front face and block occlusion. A foreground page takes priority. A fixed panel can scroll without clickable rows. Java sends selected hotbar slots for wheel and number-key changes, so the server cannot distinguish them. One slot moves 24 logical pixels. Sneaking selects horizontal movement. At an end stop, the game keeps the selection change. Scrolling does not capture player movement.
 
@@ -71,8 +77,8 @@ A personal frame is created when a viewer needs different content. Leaving range
 
 For a two-player check, place a fixed panel with a list longer than its viewport and give both players operator access to it.
 
-1. In `Shared` mode, scroll from the first player and confirm that the same rows appear for both. Hover a control with a tooltip and check that only the first player sees the hint.
-2. In `PerViewer` mode, scroll each player to a different row. Open a foreground screen for one player. The other player should still be able to scroll the panel.
+1. Scroll from the first player and confirm that the second player’s position stays unchanged. Hover a control with a tooltip and check that only the first player sees the hint.
+2. Scroll each player to a different row. Open a foreground screen for one player. The other player should still be able to scroll the panel.
 3. Move out of range and return. Check that the position survives. Reconnect and confirm that the new connection starts at the declared position.
 4. Aim through a solid block or from the back of the panel. Scrolling should change the hotbar selection and leave the list in place.
 
@@ -82,11 +88,11 @@ Attach a [compiled catalog](../examples/localization/README.md) with `Program::l
 
 For a custom mount, use `ui.localizer(player, &strings::CATALOG)?`. Set a default per login with `ui.set_locale(player, preference)?`. Use `ui.on_locale_change` to update custom state that caches a resolved language. Persist a choice in plugin data if it should survive reconnects.
 
-A single shared world rendering uses the default catalog language. The [scoreboard](../examples/demo/src/matchday/mod.rs) uses `world_panel_for_viewer` so players see localized labels and the same score. Choose `ScrollScope` separately. Forms retain the labels and input mapping sent when they opened.
+World panels always use each observer’s negotiated language and theme. Forms retain the labels and input mapping sent when they opened.
 
 ## Direct screens and handles
 
-For a custom host or live native dialog, the Pumpkin adapter also accepts resolved `Node<A>` declarations through `Page::screen`, `Page::native_dialog`, `Hud::new` and `WorldPanel::new`. Import screen and handle types from `forma_pumpkin::prelude` and resolved drawing types from `forma::drawing`.
+For a custom host or live native dialog, the Pumpkin adapter also accepts resolved `Node<A>` declarations through `Page::screen`, `Page::native_dialog` and `Hud::new`. Use `WorldPlacement::view` for a static spatial declaration. Import screen and handle types from `forma_pumpkin::prelude` and resolved drawing types from `forma::drawing`.
 
 Use `State::bind` to derive a node from a snapshot or `State::try_bind` for fallible drawing. `State::set` publishes a snapshot and coalesces pending renders. `State::read` releases the lock before calling the reader.
 
@@ -108,6 +114,8 @@ For several independent delayed messages, use [program commands](../crates/forma
 
 The program host moves timer messages into `update` without requiring `Clone`. Consecutive `Command::After` commands share one wake for the earliest deadline. Replacing or closing the screen cancels pending delivery.
 
+A world control can return `Command::After` without opening a page. Pumpkin ties the message to the initiating login and session. Leaving range preserves the deadline. Disconnecting or losing audience access invalidates it. The callback receives `UpdateContext::World` with a personal scope.
+
 HUD and world panel handles support `hide` and `show`. Disconnect releases player surfaces. A panel lives until closed, its world is released or the plugin unloads. The demo explicitly removes panels owned by a departing player.
 
 ## What Minecraft receives
@@ -124,3 +132,9 @@ Forma can update layout and input independently of network output. The unit of a
 The [packet encoder](../crates/pumpkin/src/text.rs) borrows glyph runs and writes Java NBT directly into the title or entity metadata buffer. Players with the same ordered title segments can [share encoded bytes](rendering.md#screens-and-huds). Each connection still has its own queue and protocol conversion. Dialog components use the same field definitions and own their payloads.
 
 The preview can [request pixel rectangles](preview-sessions.md#reuse-a-pixel-buffer). Minecraft titles and dialogs carry complete components. A small rectangle in the preview therefore does not predict the number of network bytes.
+
+## World session lifetime
+
+A login can keep its viewport while temporarily out of range. Losing audience membership retires the login’s state for that placement. Losing operator permission ends interaction while permitted viewing can continue. Regranting access requires a new input publication. A model can outlive all these events.
+
+Use the logical panel namespace when addressing a control. Keep physical canvas identifiers inside the adapter. See [panel state and resource ownership](world-architecture.md#panel-state-and-resource-ownership).

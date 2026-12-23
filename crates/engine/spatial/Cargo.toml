@@ -1,0 +1,16 @@
+[package]
+name = "forma-spatial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+glam.workspace = true
+forma-motion.workspace = true

@@ -30,7 +30,7 @@ pub(super) fn builtin(id: &str, force: bool, jp: bool, map: &mut Map) {
     let uniform = matches!(id, "minecraft:uniform" | "minecraft:include/unifont")
         || id == "minecraft:default" && force;
     for ch in (0..=0x10ffff).filter_map(char::from_u32) {
-        if forma_scene::native_metrics::sanitize(ch) != Some(ch) {
+        if forma_projection::native_metrics::sanitize(ch) != Some(ch) {
             continue;
         }
         let Some(m) = NativeFonts::vanilla(ch, uniform) else {

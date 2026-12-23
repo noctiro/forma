@@ -44,6 +44,8 @@ pub(super) trait Backend: 'static {
     async fn input(&mut self, input: InputRequest, elapsed: u32) -> Result<Option<String>, Error>;
     async fn pixels(
         &mut self,
+        peer: bool,
+        panel: Option<usize>,
         area: Rect,
         density: u32,
         display: Display,
@@ -89,6 +91,8 @@ impl<A: PreviewApp> Backend for Offline<A> {
 
     async fn pixels(
         &mut self,
+        peer: bool,
+        panel: Option<usize>,
         area: Rect,
         density: u32,
         display: Display,
@@ -101,12 +105,18 @@ impl<A: PreviewApp> Backend for Offline<A> {
             .and_then(|n| n.checked_mul(4))
             .ok_or_else(|| Error::Failed("invalid region".into()))?;
         self.buffer.resize(size as usize, 0);
-        self.session.viewport_pixels_into(
-            area,
-            &mut self.buffer,
-            display.viewport,
-            display.options,
-        )?;
+        if let Some(panel) = panel {
+            self.session
+                .panel_pixels_into(peer, panel, area, &mut self.buffer, display.options)?;
+        } else {
+            self.session.pane_pixels_into(
+                peer,
+                area,
+                &mut self.buffer,
+                display.viewport,
+                display.options,
+            )?;
+        }
         ImageData::new_with_u8_clamped_array_and_sh(Clamped(&self.buffer), w, h)
             .map_err(|e| Error::Failed(js_error(&e)))
     }
@@ -228,6 +238,8 @@ mod http {
 
         async fn pixels(
             &mut self,
+            peer: bool,
+            panel: Option<usize>,
             area: Rect,
             density: u32,
             display: Display,
@@ -239,9 +251,10 @@ mod http {
                 width,
                 height,
             } = area;
+            let suffix = panel.map(|i| format!("&panel={i}")).unwrap_or_default();
             let buffer = bytes(&format!(
-                "/api/pixels?x={left}&y={top}&w={width}&h={height}&viewport={}&visualRevision={visual_revision}&client={}&grid={}&cutoff={}",
-                display.viewport.label(), self.0, u8::from(display.options.carrier_grid), u8::from(display.options.world_alpha_cutoff),
+                "/api/pixels?x={left}&y={top}&w={width}&h={height}&viewport={}&visualRevision={visual_revision}&client={}&grid={}&cutoff={}&peer={}{suffix}",
+                display.viewport.label(), self.0, u8::from(display.options.carrier_grid), u8::from(display.options.world_alpha_cutoff), u8::from(peer),
             ))
             .await?;
             // ImageData can hold a view of the fetch buffer. Do not copy into WASM.
@@ -286,13 +299,110 @@ pub(super) fn context(canvas: &HtmlCanvasElement) -> Result<CanvasRenderingConte
         .ok_or_else(|| "Canvas unavailable".into())
 }
 
+// A world has no contiguous browser image. Each tile owns a copy because
+// the offline backend reuses its scratch buffer on the next pixel read.
+#[derive(Clone)]
+pub(super) struct Tile {
+    pub area: Rect,
+    pub image: HtmlCanvasElement,
+}
+type Tiles = (forma_runtime::WindowId, u64, Display, Vec<Tile>);
+thread_local! {
+    static PANES: std::cell::RefCell<[Option<Tiles>; 2]> = const { std::cell::RefCell::new([None, None]) };
+}
+
+pub(super) fn tiles(peer: bool, snapshot: &Snapshot) -> Result<Vec<Tile>, String> {
+    PANES.with_borrow(|panes| {
+        panes[usize::from(peer)]
+            .as_ref()
+            .filter(|(id, rev, _, _)| {
+                *id == snapshot.window_id() && *rev == snapshot.visual_revision
+            })
+            .map(|(_, _, _, tiles)| tiles.clone())
+            .ok_or_else(|| "Stale world tiles".into())
+    })
+}
+
+async fn paint_world(
+    backend: &mut impl Backend,
+    snapshot: &Snapshot,
+    scene: &crate::WorldScene,
+    display: Display,
+    peer: bool,
+    force: bool,
+    scale: u32,
+) -> Result<(), Error> {
+    let index = usize::from(peer);
+    let old = PANES.with_borrow(|panes| {
+        panes[index]
+            .as_ref()
+            .filter(|(id, rev, options, _)| {
+                !force
+                    && *id == snapshot.window_id()
+                    && *rev == snapshot.base_visual_revision
+                    && *options == display
+            })
+            .map(|(_, _, _, tiles)| tiles.clone())
+            .unwrap_or_default()
+    });
+    let step = (1024 / scale) as i32;
+    let mut tiles = Vec::new();
+    for (panel, [x, y, w, h]) in scene.panels().enumerate() {
+        for top in (y..y + h).step_by(step as usize) {
+            for left in (x..x + w).step_by(step as usize) {
+                let area = Rect::new(left, top, step.min(x + w - left), step.min(y + h - top));
+                let dirty = match &snapshot.damage {
+                    Damage::Full => true,
+                    Damage::None => false,
+                    Damage::Regions(regions) => regions.iter().any(|r| r.intersect(area).is_some()),
+                };
+                if !dirty && let Some(tile) = old.get(tiles.len()).filter(|t| t.area == area) {
+                    tiles.push(tile.clone());
+                    continue;
+                }
+                let image = document()
+                    .create_element("canvas")
+                    .map_err(|e| js_error(&e))?
+                    .unchecked_into::<HtmlCanvasElement>();
+                image.set_width(area.width as u32 * scale);
+                image.set_height(area.height as u32 * scale);
+                let context = context(&image)?;
+                let pixels = backend
+                    .pixels(
+                        peer,
+                        Some(panel),
+                        Rect::new(left - x, top - y, area.width, area.height),
+                        scale,
+                        display,
+                        snapshot.visual_revision,
+                    )
+                    .await?;
+                context
+                    .put_image_data(&pixels, 0., 0.)
+                    .map_err(|e| js_error(&e))?;
+                tiles.push(Tile { area, image });
+            }
+        }
+    }
+    PANES.with_borrow_mut(|panes| {
+        panes[index] = Some((
+            snapshot.window_id(),
+            snapshot.visual_revision,
+            display,
+            tiles,
+        ))
+    });
+    Ok(())
+}
+
 // Only the front canvas belongs to the document. The spare is one publication
 // behind it, so an incremental paint first repairs just the last damage.
 #[derive(Default)]
 pub(super) struct Painter {
+    other: Option<Box<Painter>>,
     spare: Option<HtmlCanvasElement>,
     dirty: Vec<Rect>,
-    painted: Option<(u64, Display)>,
+    painted: Option<(forma_runtime::WindowId, u64, Display)>,
 }
 
 impl Painter {
@@ -304,11 +414,49 @@ impl Painter {
         display: Display,
         delivery: RwSignal<super::runtime::Delivery>,
     ) -> Result<(), Error> {
+        self.paint_pane(backend, snapshot, force, display, delivery, false)
+            .await?;
+        if let Some(peer) = &snapshot.peer {
+            let other = self.other.get_or_insert_with(Default::default);
+            other
+                .paint_pane(backend, peer, force, display, delivery, true)
+                .await?;
+        } else {
+            self.other = None;
+            PANES.with_borrow_mut(|panes| panes[1] = None);
+        }
+        Ok(())
+    }
+
+    async fn paint_pane(
+        &mut self,
+        backend: &mut impl Backend,
+        snapshot: &Snapshot,
+        force: bool,
+        display: Display,
+        delivery: RwSignal<super::runtime::Delivery>,
+        peer: bool,
+    ) -> Result<(), Error> {
+        if let Some(scene) = &snapshot.world {
+            self.painted = None;
+            return paint_world(
+                backend,
+                snapshot,
+                scene,
+                display,
+                peer,
+                force,
+                u32::from(forma_model::DENSITY),
+            )
+            .await;
+        }
+        PANES.with_borrow_mut(|panes| panes[usize::from(peer)] = None);
+        let image = if peer { "peer-image" } else { "image" };
         let Some(frame) = &snapshot.frame else {
             self.painted = None;
             return Ok(());
         };
-        let canvas = super::element::<HtmlCanvasElement>("image")
+        let canvas = super::element::<HtmlCanvasElement>(image)
             .ok_or_else(|| Error::Failed("missing canvas".into()))?;
         let viewport = display.viewport;
         let uses_canvas = snapshot.presentation.uses_canvas();
@@ -321,7 +469,7 @@ impl Painter {
         let (w, h) = (screen.width as u32 * scale, screen.height as u32 * scale);
         let full = [screen];
         let repaint = force
-            || self.painted != Some((snapshot.base_visual_revision, display))
+            || self.painted != Some((snapshot.window_id(), snapshot.base_visual_revision, display))
             || (canvas.width(), canvas.height()) != (w, h);
         let regions: &[Rect] = match &snapshot.damage {
             _ if repaint => &full,
@@ -338,7 +486,7 @@ impl Painter {
                         .create_element("canvas")
                         .map_err(|e| js_error(&e))?
                         .unchecked_into::<HtmlCanvasElement>();
-                    canvas.set_id("image");
+                    canvas.set_id(image);
                     canvas
                 }
             };
@@ -374,7 +522,7 @@ impl Painter {
                     area
                 };
                 let pixels = backend
-                    .pixels(area, scale, display, snapshot.visual_revision)
+                    .pixels(peer, None, area, scale, display, snapshot.visual_revision)
                     .await?;
                 // Offline ImageData borrows the scratch buffer until the next read.
                 context
@@ -395,7 +543,7 @@ impl Painter {
             raster.replace_children_with_node_1(&stage);
             self.spare = Some(canvas);
         }
-        self.painted = Some((snapshot.visual_revision, display));
+        self.painted = Some((snapshot.window_id(), snapshot.visual_revision, display));
         Ok(())
     }
 }

@@ -43,6 +43,11 @@ impl<M> Timers<M> {
         self.0.drain(..count).map(|(_, msg)| msg)
     }
 
+    /// Keep matching messages without changing their deadline order.
+    pub fn retain(&mut self, mut keep: impl FnMut(&M) -> bool) {
+        self.0.retain(|(_, message)| keep(message));
+    }
+
     /// Cancel every pending message.
     pub fn clear(&mut self) {
         self.0.clear();

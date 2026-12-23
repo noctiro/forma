@@ -337,3 +337,14 @@ impl Corners {
         }
     }
 }
+
+impl forma_motion::Interpolate for Rect {
+    fn mix(self, end: Self, progress: f64) -> Self {
+        Self::new(
+            self.left.mix(end.left, progress),
+            self.top.mix(end.top, progress),
+            self.width.mix(end.width, progress),
+            self.height.mix(end.height, progress),
+        )
+    }
+}

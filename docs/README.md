@@ -7,6 +7,7 @@
 | Goal | Guide |
 | --- | --- |
 | Understand the UI architecture | [Follow one click from a score editor to a HUD and world board](architecture.md) |
+| Design a multiplayer world | [Ownership, sharing, animation and input](world-architecture.md) |
 | Run a first screen | [Quickstart](../examples/quickstart/README.md) |
 | Test a UI in the browser | [Create a preview project](first-project.md) |
 | Run a UI in Minecraft | [Install the Demo](../examples/demo/README.md#install-on-pumpkin) or [add a UI to your plugin](plugin.md) |
@@ -17,6 +18,7 @@
 | --- | --- |
 | Define the UI | [Model and messages](../crates/forma/guide/model.md) · [Surfaces and supported input](../crates/forma/guide/surfaces.md) |
 | Share data across players | [Shared count and personal checkboxes](../crates/forma/guide/players.md) · [Translated scores](../crates/forma/guide/localization.md) |
+| Place a world | [Host support and integration checks](world.md) |
 | Compose controls | [Child messages](../crates/forma/guide/components.md) · [Stable keys and bindings](../crates/forma/guide/resolution.md) · [Layout and themes](../crates/forma/guide/layout.md) |
 | Handle input | [Pointer, keyboard and commands](../crates/forma/guide/interaction.md) · [Menus and modals](../crates/forma/guide/overlays.md) · [Native dialogs and forms](../crates/forma/guide/native.md) |
 | Browse a large roster | [Scrolling, virtual rows and selection](../crates/forma/guide/scrolling.md) |

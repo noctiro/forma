@@ -46,7 +46,10 @@
 //!
 //! See [`Navigator`] for page history and [`Timers`] for delayed messages.
 mod context;
-pub use context::{ConnectionId, PlayerId, UpdateContext, UpdateSource, Viewer, WindowId};
+pub mod driver;
+pub use context::{
+    ConnectionId, PlayerId, UpdateContext, UpdateSource, Viewer, WindowId, WorldScope,
+};
 pub use forma_model::SessionId;
 mod effects;
 pub mod input;
@@ -58,6 +61,8 @@ mod session;
 mod store;
 mod surface;
 mod timers;
+pub mod world;
+pub use world::WorldView;
 
 pub use effects::{Command, Effects};
 pub use navigation::Navigator;
@@ -65,9 +70,7 @@ pub use session::{
     FocusMemory, FocusState, MountId, Revision, Session, SessionDiagnostic, SessionSample,
 };
 pub use store::{Model, StagedUpdate, Store};
-pub use surface::{
-    NativeDialogMode, ScrollScope, Surface, SurfaceId, SurfaceKind, SurfaceSpec, WorldPanelOptions,
-};
+pub use surface::{NativeDialogMode, Surface, SurfaceId, SurfaceKind, SurfaceSpec};
 pub use timers::Timers;
 
 use forma_model::{EngineError, FormValues, NativeForm, Theme, View, Visual};
@@ -91,6 +94,9 @@ pub struct ViewportSample<S> {
     pub position: forma_model::ScrollTarget,
 }
 
+type Admission<S, M> = dyn Fn(&S, &UpdateContext, &M) -> bool + Send + Sync;
+type WorldAnimation<M> = dyn Fn(&SurfaceId, world::AnimationEvent) -> Option<M> + Send + Sync;
+type WorldEffect<E> = dyn Fn(&UpdateContext, E) -> Result<(), EngineError> + Send + Sync;
 type Preferences<S> = dyn Fn(&S, Viewer) -> forma_model::ThemePreferences + Send + Sync;
 
 /// An immutable application description shared by one or more hosts.
@@ -103,7 +109,7 @@ type Preferences<S> = dyn Fn(&S, Viewer) -> forma_model::ThemePreferences + Send
 /// | --- | --- | --- |
 /// | [`Self::screen`] | [`View`] | Pointer, keyboard, drag and scroll |
 /// | [`Self::hud`] | [`Visual`] | Passive HUD |
-/// | [`Self::world_panel`] | [`View`] | Pointer activation, hints and scrolling on fixed panels |
+/// | [`Self::world`] | [`WorldView`] | Spatial objects, embedded panels and interaction regions |
 /// | [`Self::native_dialog`] | [`View`] | Primary activation |
 /// | [`Self::native_form`] | [`NativeForm`] | Native fields, submission and cancellation |
 ///
@@ -113,6 +119,9 @@ type Preferences<S> = dyn Fn(&S, Viewer) -> forma_model::ThemePreferences + Send
 pub struct Program<S, M, E = Infallible> {
     init: Arc<dyn Fn() -> S + Send + Sync>,
     update: Arc<Update<S, M, E>>,
+    admission: Option<Arc<Admission<S, M>>>,
+    world_animation: Option<Arc<WorldAnimation<M>>>,
+    world_effect: Option<Arc<WorldEffect<E>>>,
     surfaces: Vec<Surface<S, M>>,
     localization: Option<&'static forma_i18n::Catalog>,
     theme: Theme,
@@ -142,6 +151,37 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         })
     }
 
+    /// Check input against the current model before staging an update.
+    /// Returning false rejects the action and preserves any valid pickup.
+    pub fn admit_input(
+        mut self,
+        allow: impl Fn(&S, &UpdateContext, &M) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.admission = Some(Arc::new(allow));
+        self
+    }
+
+    /// Deliver terminal events once per world scope, including while a page is open.
+    pub fn on_world_animation(
+        mut self,
+        handler: impl Fn(&SurfaceId, world::AnimationEvent) -> Option<M> + Send + Sync + 'static,
+    ) -> Self {
+        self.world_animation = Some(Arc::new(handler));
+        self
+    }
+    /// Handle external effects produced by scheduled world messages without a page.
+    pub fn on_world_effect(
+        mut self,
+        handler: impl Fn(&UpdateContext, E) -> Result<(), EngineError> + Send + Sync + 'static,
+    ) -> Self {
+        self.world_effect = Some(Arc::new(handler));
+        self
+    }
+    /// Whether the program consumes terminal world events.
+    pub fn handles_world_animation(&self) -> bool {
+        self.world_animation.is_some()
+    }
+
     /// Defer copying shared state until the reducer explicitly requests a write.
     ///
     /// [`Model::read`] lets a command inspect data without invalidating other
@@ -164,9 +204,9 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     ///     },
     /// );
     /// let mut store = app.store();
-    /// let _ = store.update(&app, Msg::Back);
+    /// let _ = store.update(&app, Msg::Back).expect("model update");
     /// assert_eq!(store.revision(), 0);
-    /// let _ = store.update(&app, Msg::Add);
+    /// let _ = store.update(&app, Msg::Add).expect("model update");
     /// assert_eq!(*store.model(), 1);
     /// ```
     pub fn with_model<R: Into<Effects<M, E>>>(
@@ -175,6 +215,9 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     ) -> Self {
         Self {
             init: Arc::new(init),
+            admission: None,
+            world_animation: None,
+            world_effect: None,
             update: Arc::new(move |s, m, ctx| update(s, m, ctx).into()),
             surfaces: Vec::new(),
             localization: None,
@@ -197,22 +240,15 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     pub fn catalog(&self) -> Option<&'static forma_i18n::Catalog> {
         self.localization
     }
-    /// Shared world panels use one fixed language. Viewer surfaces, screens
-    /// and HUDs use the per-connection language.
+    /// Negotiate language for every presentation, including shared world content.
     pub fn localizer(
         &self,
-        surface: &Surface<S, M>,
+        _surface: &Surface<S, M>,
         preference: &forma_i18n::LocalePreference,
         client: &str,
     ) -> Option<forma_i18n::Localizer> {
-        let catalog = self.localization?;
-        Some(
-            if matches!(surface.kind(), SurfaceKind::WorldPanel(_)) && !surface.is_personal() {
-                catalog.default_locale()
-            } else {
-                catalog.select(preference, client)
-            },
-        )
+        self.localization
+            .map(|catalog| catalog.select(preference, client))
     }
     /// Register a fixed decorative subtree for ahead-of-time layout.
     /// The factory uses the final program theme and never runs on player mounts.
@@ -246,8 +282,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         self.presets.push((id.into(), theme));
         self
     }
-    /// Select preferences from the model on each presentation. Shared world content
-    /// always uses the default theme, even with independent scroll positions.
+    /// Select preferences independently for each observer.
     pub fn theme_for_viewer(
         mut self,
         choose: impl Fn(&S, Viewer) -> forma_model::ThemePreferences + Send + Sync + 'static,
@@ -255,14 +290,16 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         self.preferences = Some(Arc::new(choose));
         self
     }
+    /// Select observer preferences independently of a registered surface.
+    pub fn viewer_preferences(&self, model: &S, viewer: Viewer) -> forma_model::ThemePreferences {
+        self.preferences
+            .as_ref()
+            .map(|choose| choose(model, viewer))
+            .unwrap_or_default()
+    }
     /// Whether this surface needs an identity to select its theme.
     pub fn uses_viewer_theme(&self, surface: &Surface<S, M>) -> bool {
-        self.preferences.is_some()
-            && match surface.kind() {
-                SurfaceKind::WorldPanel(_) => surface.is_personal(),
-                SurfaceKind::NativeForm => false,
-                _ => true,
-            }
+        self.preferences.is_some() && !matches!(surface.kind(), SurfaceKind::NativeForm)
     }
     /// Pure theme inputs, suitable for a declaration cache key.
     pub fn preferences(
@@ -272,20 +309,19 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         viewer: Option<Viewer>,
     ) -> forma_model::ThemePreferences {
         if self.uses_viewer_theme(surface)
-            && let (Some(choose), Some(viewer)) = (&self.preferences, viewer)
+            && let Some(viewer) = viewer
         {
-            return choose(model, viewer);
+            return self.viewer_preferences(model, viewer);
         }
         Default::default()
     }
     /// Resolve the root theme including host and surface constraints.
     pub fn surface_theme(
         &self,
-        surface: &Surface<S, M>,
+        _surface: &Surface<S, M>,
         prefs: &forma_model::ThemePreferences,
-        mut host: forma_model::Accessibility,
+        host: forma_model::Accessibility,
     ) -> Theme {
-        host.reduced_motion |= matches!(surface.kind(), SurfaceKind::WorldPanel(o) if o.motion_policy() == forma_render::motion::MotionPolicy::Reduced);
         self.resolve_theme(prefs).accessible(&host)
     }
 
@@ -374,7 +410,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     /// let app: Program<bool, bool> = Program::new(|| false, |muted, value| *muted = value);
     /// let mut alex = app.store();
     /// let steve = app.store();
-    /// let _ = alex.update(&app, true);
+    /// let _ = alex.update(&app, true).expect("model update");
     /// assert!(*alex.model());
     /// assert!(!*steve.model());
     /// assert_eq!((alex.revision(), steve.revision()), (1, 0));
@@ -396,18 +432,14 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         self
     }
 
-    /// Declare an interactive world panel of a fixed logical size.
-    pub fn world_panel(
+    /// Register a spatial hierarchy built from a single model snapshot.
+    pub fn world(
         mut self,
-        id: impl Into<SurfaceSpec>,
-        options: impl Into<WorldPanelOptions>,
-        view: impl for<'a> Fn(&'a S) -> View<'a, M> + Send + Sync + 'static,
+        id: impl Into<world::WorldSpec<S>>,
+        build: impl for<'a> Fn(&'a S) -> WorldView<'a, M> + Send + Sync + 'static,
     ) -> Self {
-        self.surfaces.push(Surface::view(
-            id.into(),
-            SurfaceKind::WorldPanel(options.into()),
-            view,
-        ));
+        self.surfaces
+            .push(Surface::world(id.into(), Arc::new(build)));
         self
     }
 
@@ -488,21 +520,6 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         self.surfaces.push(
             Surface::personal(spec.surface, SurfaceKind::Screen, view).with_effects(spec.effects),
         );
-        self
-    }
-
-    /// Declare a viewer-specific interactive world panel of a fixed logical size.
-    pub fn world_panel_for_viewer(
-        mut self,
-        id: impl Into<SurfaceSpec>,
-        options: WorldPanelOptions,
-        view: impl for<'a> Fn(&'a S, Viewer) -> View<'a, M> + Send + Sync + 'static,
-    ) -> Self {
-        self.surfaces.push(Surface::personal(
-            id.into(),
-            SurfaceKind::WorldPanel(options),
-            view,
-        ));
         self
     }
 
@@ -628,14 +645,6 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         }
         for surface in &self.surfaces {
             self.surface(surface.id().as_str())?;
-            if surface.is_personal()
-                && matches!(surface.kind(),SurfaceKind::WorldPanel(o) if o.scroll_scope()==Some(ScrollScope::Shared))
-            {
-                return Err(EngineError::Field(format!(
-                    "{} requires per-viewer scrolling or read-only display",
-                    surface.id().as_str()
-                )));
-            }
         }
         Ok(())
     }

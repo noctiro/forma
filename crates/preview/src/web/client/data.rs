@@ -2,9 +2,9 @@
 //! until the user opens the JSON inspector.
 use crate::{PreviewDownload, session::SessionInfo};
 use forma_model::{Control, InteractionState, NativeForm, Rect, Role, Shortcut};
+use forma_projection::BoxInfo;
 use forma_render::Damage;
 use forma_runtime::{ConnectionId, MountId, WindowId};
-use forma_scene::BoxInfo;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -13,6 +13,9 @@ pub(super) type Info = SessionInfo<String>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Snapshot {
+    pub comparison: Option<usize>,
+    pub peer: Option<Box<Snapshot>>,
+    pub peer_error: Option<String>,
     pub damage: Damage,
     #[serde(default)]
     pub post_effects: Vec<String>,
@@ -32,6 +35,8 @@ pub(super) struct Snapshot {
     pub form: Option<NativeForm>,
     pub status: Option<String>,
     pub notes: Option<crate::PreviewNotes>,
+    pub world: Option<crate::WorldScene>,
+    pub world_inspection: Option<String>,
     pub properties: Vec<(String, String)>,
     pub downloads: Vec<PreviewDownload>,
     pub client_locale: String,
@@ -40,7 +45,6 @@ pub(super) struct Snapshot {
     pub locales: Vec<String>,
     pub reduced_motion: bool,
     pub host_reduced_motion: bool,
-    pub world_hover: Option<crate::WorldHover>,
 }
 
 pub(super) use crate::protocol::Presentation;
@@ -64,8 +68,8 @@ impl Presentation {
 pub(super) struct Frame {
     pub stream: Option<Box<RawValue>>,
     pub planes: Option<Vec<Box<RawValue>>>,
-    pub width: u16,
-    pub height: u16,
+    pub width: i32,
+    pub height: i32,
     pub density: u16,
     pub budget: Budget,
     pub semantics: Vec<Node>,
@@ -87,7 +91,7 @@ pub(super) struct CursorRegion {
 
 impl Frame {
     pub fn bounds(&self) -> Rect {
-        Rect::new(0, 0, self.width.into(), self.height.into())
+        Rect::new(0, 0, self.width, self.height)
     }
 
     pub fn payload(&self) -> String {
@@ -112,6 +116,12 @@ impl Frame {
 }
 
 impl Snapshot {
+    pub(super) fn wake_ms(&self) -> Option<u32> {
+        self.next_ms
+            .into_iter()
+            .chain(self.peer.as_ref().and_then(|p| p.next_ms))
+            .min()
+    }
     pub fn window_id(&self) -> WindowId {
         WindowId {
             connection: ConnectionId(self.connection),

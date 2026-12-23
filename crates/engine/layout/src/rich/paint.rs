@@ -3,7 +3,7 @@
 use super::{Atom, Layout, Line, layout, span_style};
 use crate::{Engine, arrange::offset};
 use forma_model::{Align, EngineError, Font, Rect, RichText, TextAlign, TextRun, Typography};
-use forma_scene::{
+use forma_projection::{
     Constraint, DrawOp, PreparedLine, Primitive, Projection, TextLine, native_metrics,
 };
 

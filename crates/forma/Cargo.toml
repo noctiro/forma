@@ -29,7 +29,7 @@ forma-runtime.workspace = true
 forma-model.workspace = true
 forma-post.workspace = true
 forma-preview = { workspace = true, optional = true }
-forma-scene.workspace = true
+forma-projection.workspace = true
 forma-vector = { workspace = true, features = ["svg"] }
 forma-widgets.workspace = true
 

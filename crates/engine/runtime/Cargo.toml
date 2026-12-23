@@ -12,6 +12,8 @@ publish = false
 workspace = true
 
 [dependencies]
+serde.workspace = true
+forma-spatial.workspace = true
 smallvec.workspace = true
 forma-i18n.workspace = true
 forma-model.workspace = true

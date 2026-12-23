@@ -1,3 +1,4 @@
+type ScoreStore = forma::runtime::Store<matchday::Score>;
 use crate::{
     demo::{Action, CATEGORIES, Demo, DemoPage, GuildProfile, PAGES, Presentation, engine},
     matchday,
@@ -17,6 +18,7 @@ enum Showcase {
     #[default]
     DemoPage,
     WorldBoard,
+    Showroom,
     ScoreHud,
     SharedMatch {
         from_board: bool,
@@ -37,6 +39,19 @@ pub struct DemoPlayer {
     showcase: Showcase,
     clock: Duration,
     motion: RefCell<Playback>,
+    viewer: Option<forma::runtime::Viewer>,
+    world: Arc<std::sync::Mutex<forma::world::WorldMount<()>>>,
+    scene: RefCell<Option<Scene>>,
+    selected: usize,
+    return_to_showroom: bool,
+}
+
+#[derive(Clone)]
+struct Scene {
+    geometry: forma::preview::WorldScene,
+    ticket: forma::world::WorldInput,
+    pages: Vec<([i32; 4], WorldPanelFrame<Action>)>,
+    active: bool,
 }
 
 // Publication is transactional. A failed preview frame must not advance the
@@ -60,7 +75,7 @@ impl DemoPlayer {
         self.clock = Duration::ZERO;
     }
 
-    fn remount(&mut self, ctx: &mut PreviewUpdate<'_, matchday::Score>) {
+    fn remount(&mut self, ctx: &mut PreviewUpdate<'_, ScoreStore>) {
         ctx.remount();
         self.reset_playback();
     }
@@ -147,6 +162,100 @@ impl DemoPlayer {
         Ok((PreviewSurface::Screen(frame), damage))
     }
 
+    fn render_world(
+        &self,
+        store: &ScoreStore,
+        now: Duration,
+        index: &GlyphIndex,
+    ) -> Result<(PreviewSurface<Action>, Damage), EngineError> {
+        let viewer = self
+            .viewer
+            .ok_or(EngineError::InvalidState("missing demo viewer"))?;
+        let mut mount = self
+            .world
+            .lock()
+            .map_err(|_| EngineError::InvalidState("demo scene busy"))?;
+        mount.grant(viewer);
+        let theme = self.demo.theme();
+        let base = engine(index.text());
+        let engine = base.with_resources(index.layers(), index.native_fonts());
+        let session = forma::runtime::Session::default();
+        let observer = forma::world::Observer {
+            viewer,
+            locale: Some(self.demo.locale),
+            session: &session,
+            accessibility: Default::default(),
+        };
+        let previous = self.scene.borrow();
+        let score = store.model();
+        // All observers see the scene from the same simulation epoch.
+        mount.present_views_in(
+            store.revision(),
+            &[(observer, &theme)],
+            Duration::ZERO,
+            |_| {
+                Ok(if self.showcase == Showcase::Showroom {
+                    matchday::showroom(score)
+                } else {
+                    matchday::panel(score, 1.)
+                })
+            },
+            &engine,
+        )?;
+        mount.sample_groups(now, |_, _| {})?;
+        let (ticket, instance) = mount
+            .presentation(viewer)
+            .ok_or(EngineError::InvalidState("missing board"))?;
+        let geometry = forma::preview::WorldScene::project(instance)?;
+        let old = previous.as_ref().filter(|scene| scene.ticket == ticket);
+        let pages = if let Some(scene) = old {
+            scene.pages.clone()
+        } else {
+            let mut pages = Vec::new();
+            for ((_, _, panel), rect) in instance
+                .nodes()
+                .filter(|(_, _, n)| n.panel_size().is_some())
+                .zip(geometry.panels())
+            {
+                let Some(forma::world::Visual::Panel(content, _)) = &panel.visual else {
+                    continue;
+                };
+                let view = content
+                    .tree()
+                    .clone()
+                    .map_actions(|_| Action::Open(DemoPage::Match));
+                let mut frame = WorldPanelFrame::render(
+                    &engine,
+                    index,
+                    Profile::new(rect[2] as u16, rect[3] as u16),
+                    self.demo.prepare_view(view),
+                )?;
+                frame.cursor_palette = theme.cursor.palette;
+                pages.push((rect, frame));
+            }
+            pages
+        };
+        let damage = if old.is_some() {
+            Damage::None
+        } else {
+            Damage::Full
+        };
+        drop(previous);
+        let frame = forma::preview::WorldFrame::new(
+            &geometry,
+            pages.iter().map(|(_, frame)| frame.clone()).collect(),
+            self.selected,
+        )?;
+        self.scene.replace(Some(Scene {
+            geometry,
+            ticket,
+            pages,
+            active: instance.is_active(),
+        }));
+        Ok((PreviewSurface::World(frame), damage))
+    }
+
+    const SHOWROOM: usize = PAGES.len() + 2;
     const WORLD_BOARD: usize = PAGES.len();
     const SCORE_HUD: usize = PAGES.len() + 1;
 }
@@ -154,13 +263,16 @@ impl DemoPlayer {
 impl PreviewApp for DemoPreview {
     type Action = Action;
     type Local = DemoPlayer;
-    type Shared = matchday::Score;
+    type Shared = ScoreStore;
 
     fn create_shared(&self) -> Self::Shared {
-        matchday::Score::default()
+        ScoreStore::new(matchday::Score::default())
     }
-    fn connect(&self, _viewer: forma::runtime::Viewer) -> Self::Local {
-        DemoPlayer::default()
+    fn connect(&self, viewer: forma::runtime::Viewer) -> Self::Local {
+        DemoPlayer {
+            viewer: Some(viewer),
+            ..Default::default()
+        }
     }
     fn player_count(&self) -> usize {
         2
@@ -207,6 +319,12 @@ impl PreviewApp for DemoPreview {
             group: Some("World panels and HUDs".into()),
             route: Some("/forma demo panel-settings".into()),
         });
+        list.push(PreviewEntry {
+            id: "showroom".into(),
+            title: "Matchday showroom".into(),
+            group: Some("World panels and HUDs".into()),
+            route: None,
+        });
         list
     }
 }
@@ -241,9 +359,53 @@ impl PreviewState<DemoPreview> for DemoPlayer {
         self.revision
     }
 
+    fn world_input(&self) -> Option<forma::world::WorldInput> {
+        if !matches!(self.showcase, Showcase::WorldBoard | Showcase::Showroom) {
+            return None;
+        }
+        Some(self.scene.borrow().as_ref()?.ticket)
+    }
+    fn world_scene(&self) -> Option<forma::preview::WorldScene> {
+        self.world_input()?;
+        Some(self.scene.borrow().as_ref()?.geometry.clone())
+    }
+    fn select_panel(&mut self, n: usize) {
+        self.selected = n
+    }
+    fn world_target(&self, ray: forma::world::Ray) -> Option<forma::preview::WorldTarget<Action>> {
+        use forma::preview::WorldTarget;
+        let user = self.viewer?;
+        let mount = self.world.lock().ok()?;
+        let (ticket, instance) = mount.presentation(user)?;
+        if self.world_input()? != ticket {
+            return None;
+        }
+        let (id, hit, node) = instance.pick(user, ticket, ray)?;
+        if let Some([x, y]) = hit.pixel {
+            let n = instance
+                .nodes()
+                .filter(|(_, _, n)| n.panel_size().is_some())
+                .position(|(key, _, _)| key == id)?;
+            return Some(WorldTarget::Panel(n, [x as i32, y as i32], None, None));
+        }
+        node.accepts_press().then_some(WorldTarget::Action(
+            Some(Action::Open(DemoPage::Match)),
+            None,
+        ))
+    }
+    fn world_inspection(&self, ray: forma::world::Ray) -> Option<String> {
+        forma::preview::inspect_world(
+            &*self.world.lock().ok()?,
+            self.viewer?,
+            self.world_input()?,
+            ray,
+        )
+    }
+
     fn active_entry(&self) -> usize {
         match self.showcase {
             Showcase::DemoPage => self.demo.page() as usize,
+            Showcase::Showroom => Self::SHOWROOM,
             Showcase::WorldBoard => Self::WORLD_BOARD,
             Showcase::ScoreHud => Self::SCORE_HUD,
             Showcase::SharedMatch { .. } => DemoPage::Match as usize,
@@ -252,10 +414,14 @@ impl PreviewState<DemoPreview> for DemoPlayer {
 
     fn open(
         &mut self,
-        _ctx: &mut PreviewUpdate<'_, matchday::Score>,
+        _ctx: &mut PreviewUpdate<'_, ScoreStore>,
         index: usize,
     ) -> Result<(), String> {
+        self.world = Default::default();
+        self.scene.take();
+        self.selected = 0;
         self.showcase = match index {
+            Self::SHOWROOM => Showcase::Showroom,
             Self::WORLD_BOARD => Showcase::WorldBoard,
             Self::SCORE_HUD => Showcase::ScoreHud,
             i if i == DemoPage::Match as usize => {
@@ -275,28 +441,18 @@ impl PreviewState<DemoPreview> for DemoPlayer {
 
     fn render(
         &self,
-        ctx: PreviewContext<'_, matchday::Score>,
+        ctx: PreviewContext<'_, ScoreStore>,
         previous: Option<&PreviewSurface<Action>>,
         index: &GlyphIndex,
     ) -> Result<(PreviewSurface<Action>, Damage), EngineError> {
         let engine = engine(index.text());
         match self.showcase {
-            Showcase::WorldBoard => {
-                let view = matchday::board(ctx.shared(), self.demo.locale)
-                    .map_actions(|()| Action::Open(DemoPage::Match));
-                let view = self.demo.prepare_view(view);
-                let mut frame = WorldPanelFrame::render(
-                    &engine,
-                    index,
-                    Profile::new(matchday::BOARD.0, matchday::BOARD.1),
-                    view,
-                )?;
-                frame.cursor_palette = self.demo.theme().cursor.palette;
-                Ok((PreviewSurface::WorldPanel(frame), Damage::Full))
+            Showcase::WorldBoard | Showcase::Showroom => {
+                self.render_world(ctx.shared(), ctx.now, index)
             }
             Showcase::ScoreHud => {
                 let view = matchday::SCORE
-                    .place(matchday::score_hud(ctx.shared(), self.demo.locale))?
+                    .place(matchday::score_hud(ctx.shared().model(), self.demo.locale))?
                     .into_node();
                 let theme = self.demo.theme();
                 let view = self.demo.prepare_view(view);
@@ -307,7 +463,7 @@ impl PreviewState<DemoPreview> for DemoPlayer {
             Showcase::SharedMatch { .. } => {
                 let theme = self.demo.theme();
                 let view = matchday::detail(
-                    *ctx.shared(),
+                    *ctx.shared().model(),
                     matchday::Scope::Shared,
                     &theme,
                     self.demo.locale,
@@ -361,13 +517,14 @@ impl PreviewState<DemoPreview> for DemoPlayer {
 
     fn input(
         &mut self,
-        ctx: &mut PreviewUpdate<'_, matchday::Score>,
+        ctx: &mut PreviewUpdate<'_, ScoreStore>,
         action: Action,
         input: Input,
     ) -> Result<(), String> {
         self.revision = self.revision.saturating_add(1);
         match (self.showcase, action) {
-            (Showcase::WorldBoard, Action::Open(DemoPage::Match)) => {
+            (Showcase::WorldBoard | Showcase::Showroom, Action::Open(DemoPage::Match)) => {
+                self.return_to_showroom = self.showcase == Showcase::Showroom;
                 self.remount(ctx);
                 self.showcase = Showcase::SharedMatch { from_board: true };
                 return Ok(());
@@ -382,14 +539,26 @@ impl PreviewState<DemoPreview> for DemoPlayer {
             (Showcase::SharedMatch { from_board }, Action::Back) => {
                 self.remount(ctx);
                 self.showcase = if from_board {
-                    Showcase::WorldBoard
+                    if self.return_to_showroom {
+                        Showcase::Showroom
+                    } else {
+                        Showcase::WorldBoard
+                    }
                 } else {
                     Showcase::DemoPage
                 };
                 return Ok(());
             }
             (Showcase::SharedMatch { .. }, Action::Score(change)) => {
-                ctx.shared_mut().apply(change);
+                let program: forma::runtime::Program<_, _> =
+                    forma::runtime::Program::new(matchday::Score::default, |score, change| {
+                        score.apply(change);
+                        forma::runtime::Effects::none()
+                    });
+                let _ = ctx
+                    .shared_mut()
+                    .update(&program, change)
+                    .map_err(|error| error.to_string())?;
                 return Ok(());
             }
             _ => {}
@@ -412,7 +581,7 @@ impl PreviewState<DemoPreview> for DemoPlayer {
 
     fn exit_native_dialog(
         &mut self,
-        ctx: &mut PreviewUpdate<'_, matchday::Score>,
+        ctx: &mut PreviewUpdate<'_, ScoreStore>,
     ) -> Result<(), String> {
         // The workbench stays open after Minecraft would dismiss the whole page.
         self.open(ctx, DemoPage::Home as usize)
@@ -420,7 +589,7 @@ impl PreviewState<DemoPreview> for DemoPlayer {
 
     fn submit_form(
         &mut self,
-        ctx: &mut PreviewUpdate<'_, matchday::Score>,
+        ctx: &mut PreviewUpdate<'_, ScoreStore>,
         values: Option<FormValues>,
     ) -> Result<(), String> {
         if self.showcase != Showcase::DemoPage || self.demo.page() != DemoPage::GuildForm {
@@ -436,7 +605,7 @@ impl PreviewState<DemoPreview> for DemoPlayer {
         Ok(())
     }
 
-    fn advance_local(&mut self, _ctx: &mut PreviewUpdate<'_, matchday::Score>, delta: Duration) {
+    fn advance_local(&mut self, _ctx: &mut PreviewUpdate<'_, ScoreStore>, delta: Duration) {
         if self.demo.music.playing() {
             let music = &mut Arc::make_mut(&mut self.demo).music;
             let beat = music.beat();
@@ -444,6 +613,9 @@ impl PreviewState<DemoPreview> for DemoPlayer {
             if music.beat() != beat {
                 self.note_id = self.note_id.wrapping_add(1);
             }
+        }
+        if self.showcase == Showcase::Showroom {
+            self.clock = self.clock.saturating_add(delta);
         }
         if self.showcase == Showcase::DemoPage {
             self.clock = self.clock.saturating_add(delta);
@@ -473,7 +645,7 @@ impl PreviewState<DemoPreview> for DemoPlayer {
         })
     }
 
-    fn timing(&self, ctx: PreviewContext<'_, matchday::Score>) -> forma::preview::PreviewTiming {
+    fn timing(&self, ctx: PreviewContext<'_, ScoreStore>) -> forma::preview::PreviewTiming {
         let mut timing = forma::preview::PreviewTiming {
             local_deadline: self
                 .demo
@@ -483,6 +655,12 @@ impl PreviewState<DemoPreview> for DemoPlayer {
             reduced_motion: self.demo.reduced_motion(),
             ..Default::default()
         };
+        if self.showcase == Showcase::Showroom
+            && !ctx.background()
+            && self.scene.borrow().as_ref().is_some_and(|s| s.active)
+        {
+            timing.frame_update = Some(Duration::from_millis(16));
+        }
         if self.showcase == Showcase::DemoPage {
             if !ctx.background() {
                 timing.frame_update = self.frame_delay();
@@ -514,7 +692,7 @@ impl PreviewState<DemoPreview> for DemoPlayer {
         timing
     }
 
-    fn meta(&self, _ctx: PreviewContext<'_, matchday::Score>) -> PreviewMeta {
+    fn meta(&self, _ctx: PreviewContext<'_, ScoreStore>) -> PreviewMeta {
         let mut properties = Vec::new();
         let panel_settings =
             self.showcase == Showcase::DemoPage && self.demo.page() == DemoPage::PanelSettings;

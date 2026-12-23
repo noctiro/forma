@@ -39,7 +39,7 @@ pub use forma_font_compiler::{
 };
 pub use forma_layout::{CustomLayout, Engine};
 pub use forma_model::{Affine2, Direction, DisplayList, EngineError, Layer, Painter};
-pub use forma_scene::{ScrollRegion, native_metrics};
+pub use forma_projection::{ScrollRegion, native_metrics};
 pub use hud::{Anchor, HudPlacement};
 pub use native_dialog::{
     Hotspot, NATIVE_DIALOG_HEIGHT, NATIVE_DIALOG_MAX_HEIGHT, NATIVE_DIALOG_MAX_WIDTH,
@@ -65,7 +65,7 @@ pub const fn viewport_offset(anchor: Anchor) -> i32 {
 mod images;
 fn discover_vectors(
     atlas: &mut forma_assets::GlyphTransaction<'_>,
-    projection: &forma_scene::Projection,
+    projection: &forma_projection::Projection,
     surface: Option<FlatMetrics>,
 ) -> Result<(), EngineError> {
     if projection

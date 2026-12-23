@@ -143,7 +143,7 @@ mod tests {
             .chars()
             .map(|ch| Atom::NativeGlyph {
                 ch,
-                width: forma_scene::native_metrics::TextAdvance::pixels(1),
+                width: forma_projection::native_metrics::TextAdvance::pixels(1),
                 style,
             })
             .collect();

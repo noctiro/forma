@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/noctiro/forma/actions/workflows/ci.yml/badge.svg)](https://github.com/noctiro/forma/actions/workflows/ci.yml) [![Rust 1.98+](https://img.shields.io/badge/Rust-1.98%2B-934d18)](rust-toolchain.toml) [![MPL 2.0](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
 
-Forma is a Rust UI library for [Pumpkin plugins](docs/plugin.md) targeting **Minecraft Java Edition 26.4**. Build screens, HUDs, world panels, native dialogs and forms. Players use the standard client with a resource pack. No client mod is required.
+Forma is a Rust UI library for [Pumpkin plugins](docs/plugin.md) targeting **Minecraft Java Edition 26.4**. Build screens, HUDs, [world surfaces](docs/world.md), native dialogs and forms. Combine interactive panels, items and blocks in one [spatial hierarchy](docs/world-architecture.md). Players use the standard client with a resource pack. No client mod is required.
 
 [Getting started](docs/first-project.md) · [UI architecture](docs/architecture.md) · [Documentation](docs/README.md) · [Rust API](docs/README.md#api-reference)
 

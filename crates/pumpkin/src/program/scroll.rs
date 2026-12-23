@@ -85,7 +85,9 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
                     },
                 )?;
                 for (_, effects) in &batch.commands {
-                    self.validate(ctx, effects)?;
+                    super::AppDriver::preflight(effects, |requirement| {
+                        self.validate(ctx, requirement)
+                    })?;
                 }
                 Ok((next, ()))
             },

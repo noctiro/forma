@@ -438,7 +438,7 @@ mod regression {
     use forma_render::{CanvasFrame, FramePatch, WorldPanelFrame};
 
     const B: Rect = Rect::new(16, 16, 16, 16);
-    fn record(list: &DisplayList) -> Result<Vec<forma_scene::Primitive>, EngineError> {
+    fn record(list: &DisplayList) -> Result<Vec<forma_projection::Primitive>, EngineError> {
         let r = Rect::new(0, 0, 64, 64);
         Engine::default()
             .record(Profile::new(64, 64), r, r, &Style::default(), list)
@@ -735,7 +735,7 @@ fn sheet_selection_is_explicit_and_projection_is_bounded() {
         )
         .unwrap();
     assert!(
-        matches!(layer.commands().next().unwrap().1,forma_scene::DrawOp::Image{source,animation:None,..} if *source==Rect::new(127,127,1,1))
+        matches!(layer.commands().next().unwrap().1,forma_projection::DrawOp::Image{source,animation:None,..} if *source==Rect::new(127,127,1,1))
     );
 }
 

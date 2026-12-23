@@ -1,7 +1,7 @@
 //! Measure and arrange declarations, then project their drawing and interaction regions.
 //!
 //! [`Engine::project`] turns a resolved [`forma_model::Node`] into a
-//! [`forma_scene::Projection`]. Use [`Engine::project_with_tooltips`] when the
+//! [`forma_projection::Projection`]. Use [`Engine::project_with_tooltips`] when the
 //! host can show hover content. Layout also resolves [`CustomLayout`] strategies
 //! and looks up paragraphs through [`TextProvider`].
 //!

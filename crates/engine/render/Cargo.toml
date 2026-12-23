@@ -15,10 +15,11 @@ workspace = true
 catalog = ["forma-assets/pack", "forma-layout/typography"]
 
 [dependencies]
+forma-motion.workspace = true
 serde.workspace = true
 forma-assets.workspace = true
 forma-model.workspace = true
 forma-layout.workspace = true
-forma-scene.workspace = true
+forma-projection.workspace = true
 forma-font-compiler.workspace = true
 forma-vector.workspace = true

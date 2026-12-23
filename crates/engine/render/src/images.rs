@@ -2,7 +2,7 @@
 use forma_assets::positioning::ObjectQuad;
 use forma_font_compiler::FlatMetrics;
 use forma_model::EngineError;
-use forma_scene::{DrawOp, Projection};
+use forma_projection::{DrawOp, Projection};
 
 pub(super) fn unsupported(
     templates: &[forma_assets::positioning::ObjectTemplate],
@@ -63,7 +63,7 @@ pub(super) fn prepare(
     target: Option<FlatMetrics>,
 ) -> Result<(), EngineError> {
     let profile = scene.layout.profile.bounds();
-    let prepare = |item: &mut forma_scene::Primitive, retained: bool| {
+    let prepare = |item: &mut forma_projection::Primitive, retained: bool| {
         let key = &scene.layout.boxes[item.node].key;
         prepare_item(item, target, key)?;
         if retained {
@@ -103,7 +103,7 @@ pub(super) fn prepare(
         }
     }
     for span in &mut scene.spans {
-        let retained = span.kind != forma_scene::PaintKind::Static;
+        let retained = span.kind != forma_projection::PaintKind::Static;
         for item in scene.display_list[span.items.clone()]
             .iter_mut()
             .chain(&mut scene.preload[span.preload.clone()])
@@ -123,7 +123,7 @@ pub(super) fn prepare(
 
 /// Decorations require host artwork even before a retained pose is applied.
 pub(super) fn prepare_item(
-    item: &mut forma_scene::Primitive,
+    item: &mut forma_projection::Primitive,
     target: Option<FlatMetrics>,
     key: &str,
 ) -> Result<(), EngineError> {

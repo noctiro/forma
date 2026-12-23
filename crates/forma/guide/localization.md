@@ -80,7 +80,7 @@ Copy the code above `fn main` into `src/audio.rs`. Keep `src/main.rs` unchanged 
 
 ## Keep translations separate from identity
 
-- A normal world panel has one language, even with independent scrolling. Use `world_panel_for_viewer` for translated boards. Screens and HUDs use the connection’s language automatically when a catalog is registered.
+- Screens, HUDs and world panels use the negotiated language for each connection.
 - A native form takes plain strings. Use `native_form_localized` and call `locale.text(...)` for constants or `locale.plain(...)` for formatted messages. Keep submission keys, row IDs and saved choices independent of wording. A presented form retains its opening labels until it closes.
 - `LocalePreference::Auto` follows the latest client language. An unknown language falls back to the catalog default. Save and restore preferences in the plugin when they should survive a reconnect.
 - Add fonts for any additional scripts before building the pack. In a right-to-left layout, use logical start and end for alignment. `.direction(LayoutDirection::Ltr)` can keep a numeric keypad in a fixed order. Canvas coordinates and input positions stay physical. For an owned `Node` tree, `inherit_direction` fills in unspecified directions on descendants, width alternatives and tooltips.

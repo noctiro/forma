@@ -48,7 +48,7 @@ Open [http://127.0.0.1:4173](http://127.0.0.1:4173). **Home** is a dashboard. Cl
 
 Two controls in the top bar open additional menus.
 
-- **World panel settings** (layers icon) opens a private board configuration with a top-down diagram. Adjust width, distance and angle, then switch on **Place in world**. **Move here** anchors the board in front of you in the current dimension. **Visible to everyone** allows other players to see it. **Let viewers interact** separately enables panel input. Making it private resets that permission. **Score HUD** pins the shared score for you. **Edit shared score** updates the board and everyone’s pinned score. The browser simulates the settings. Use **Matchday panel** and **Score HUD** in **Views** to inspect the shared score.
+- **World panel settings** (layers icon) opens a private board configuration with a top-down diagram. Adjust width, distance and angle, then switch on **Place in world**. **Move here** anchors the board in front of you in the current dimension. **Visible to everyone** allows other players to see it. **Let viewers interact** separately enables panel input. Making it private resets that permission. **Score HUD** pins the shared score for you. **Edit shared score** updates the board and everyone’s pinned score. The browser simulates the settings. Use **Matchday panel**, **Matchday showroom** and **Score HUD** in **Views** to inspect the shared score.
 - **Music** (note icon) opens a three-track playlist. Choose a title or press **Play** to start. Try **Pause**, **Resume**, the previous and next buttons, and **Stop**. Click the waveform to seek, or select it with the keyboard and press **Space** to advance eight beats. Adjusting the volume changes subsequent notes without restarting the track. Leaving the player keeps the track running. The bottom-left strip disappears when you pause, stop or reach the end of the track.
 
 The strip uses a playback clock independent of the notes. With a stable server clock the resource pack interpolates between updates, normally two per second. The host samples the same clock when interpolation is unavailable.
@@ -85,6 +85,7 @@ The `forma-demo:open` and `forma-demo:score.edit` permissions are granted by def
 | `/forma demo panel-settings` | Open placement and access controls, pin the score HUD or manage the shared match. |
 | `/forma demo match` | View the shared score or edit it from 0 to 99 with permission. This leaves HUD visibility and music playback unchanged. |
 | `/forma demo music` | Open the music player. Playback starts when you choose a track or press Play. |
+| `/forma showroom` | Place two keyed scoreboards, a stone plinth and a spinning diamond together. Select either board or the diamond to open the live score. This replaces your previous board. |
 | `/forma demo clear` | Stop playback and remove your board and personal HUD layers. The shared score stays in place. |
 
 ### Demo page keys

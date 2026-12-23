@@ -14,7 +14,8 @@ impl Runtime {
             return Ok(());
         };
         let user = Connection::of(player)?;
-        if !player.has_client_loaded()
+        if lock(&self.captures).contains_key(&user)
+            || !player.has_client_loaded()
             || player.living_entity.is_dead_or_dying()
             || !self.packs.ready(user)
             || self.pages.with_frame(user, |_| Ok(())).is_ok()
@@ -40,8 +41,12 @@ impl Runtime {
         };
         let nearby = lock(&self.panels.0).nearby(user);
         let mut nearest = None;
+        let mut hits = PanelHits::default();
         for (id, slot) in nearby {
-            let panel = lock(&slot);
+            let (panel, allowed) = hits.check(&slot, player);
+            if !allowed {
+                continue;
+            }
             if !panel.viewers.contains_key(&user) || !panel.visible(player, &player.world()) {
                 continue;
             }
@@ -69,8 +74,9 @@ impl Runtime {
         let Some((_, id, slot, generation, point)) = nearest else {
             return Ok(());
         };
-        let mut panel = lock(&slot);
-        if !panel.viewers.contains_key(&user)
+        let (mut panel, allowed) = hits.check(&slot, player);
+        if !allowed
+            || !panel.viewers.contains_key(&user)
             || panel.current(user).2 != generation
             || !panel.visible(player, &player.world())
             || panel.interaction_range(player).is_none()
@@ -80,14 +86,18 @@ impl Runtime {
         let Some(route) = panel.current(user).0.scroll_route(point, delta) else {
             return Ok(());
         };
-        let queued = panel.owner.upgrade().ok_or(Error::Expired)?.queue_wheel(
-            &Arc::downgrade(player),
-            Key::WorldPanel(id),
-            generation,
-            route,
-            point,
-            delta,
-        );
+        let queued = self
+            .route(Key::World(id))?
+            .upgrade()
+            .ok_or(Error::Expired)?
+            .queue_wheel(
+                &Arc::downgrade(player),
+                Key::World(id),
+                generation,
+                route,
+                point,
+                delta,
+            );
         if !queued {
             if !route.can_scroll {
                 return Ok(());

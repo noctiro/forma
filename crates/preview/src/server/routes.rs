@@ -21,6 +21,8 @@ pub(super) enum Operation {
         motion: Option<bool>,
     },
     Pixels {
+        panel: Option<usize>,
+        peer: bool,
         client: u64,
         viewport: crate::PreviewViewport,
         options: PreviewRasterOptions,
@@ -82,11 +84,19 @@ pub(super) fn parse(request: &Request, module_path: &str) -> Result<Route, Respo
         ("GET", "/api/pixels") => {
             let coordinate = |key| {
                 param(key)
-                    .and_then(|v| v.parse::<u16>().ok())
-                    .map(i32::from)
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .filter(|&n| {
+                        (0..=i32::MAX - 65535).contains(&n)
+                            && (matches!(key, "x" | "y") || n <= 65535)
+                    })
                     .ok_or_else(|| bad("missing or invalid pixel coordinates"))
             };
             Operation::Pixels {
+                panel: param("panel")
+                    .map(|v| v.parse())
+                    .transpose()
+                    .map_err(|_| bad("invalid panel"))?,
+                peer: flag("peer")?.unwrap_or(false),
                 client,
                 visual_revision: number("visualRevision")?,
                 region: Rect::new(

@@ -1,7 +1,7 @@
 //! Resolve a fixed-size decoration before a pack's surfaces are sampled.
 use crate::Engine;
 use forma_model::{EngineError, Node, Profile, Resolved, StaticLayerRef};
-use forma_scene::StaticLayer;
+use forma_projection::StaticLayer;
 use std::convert::Infallible;
 
 impl Engine<'_> {

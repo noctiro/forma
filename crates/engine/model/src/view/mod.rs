@@ -291,7 +291,7 @@ impl<'a, M: 'static> View<'a, M> {
         viewports: &Viewports,
         capabilities: crate::Capabilities,
     ) -> Result<Node<Binding<M>>, EngineError> {
-        self.compose_with(theme, viewports, capabilities, false)
+        self.compose_scoped(theme, viewports, capabilities, false, NodeId::default())
     }
     /// Resolve a build-time viewport sample, including controlled documents.
     ///
@@ -303,20 +303,24 @@ impl<'a, M: 'static> View<'a, M> {
         viewports: &Viewports,
         capabilities: crate::Capabilities,
     ) -> Result<Node<Binding<M>>, EngineError> {
-        self.compose_with(theme, viewports, capabilities, true)
+        self.compose_scoped(theme, viewports, capabilities, true, NodeId::default())
     }
-    fn compose_with(
+    /// Compose beneath a host-owned namespace before resolving viewport and binding keys.
+    /// # Errors
+    /// Propagates invalid declarations and unsupported capabilities.
+    pub fn compose_scoped(
         self,
         theme: &Theme,
         viewports: &Viewports,
         capabilities: crate::Capabilities,
         sampling: bool,
+        namespace: NodeId,
     ) -> Result<Node<Binding<M>>, EngineError> {
         let has_bars = std::cell::Cell::new(false);
         let mut tree = self.resolve_at(
             &Context {
                 capabilities,
-                id: NodeId::default(),
+                id: namespace,
                 theme,
                 i18n: Default::default(),
                 style_edits: None,

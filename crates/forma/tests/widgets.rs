@@ -522,7 +522,7 @@ fn inventory_slot_scales_the_image_without_changing_hit_bounds() {
             .display_list
             .iter()
             .find(|p| {
-                matches!(&p.op, forma_scene::DrawOp::NativeAsset { asset: actual, .. }
+                matches!(&p.op, forma_projection::DrawOp::NativeAsset { asset: actual, .. }
                 if actual.as_ref() == &asset)
             })
             .unwrap();
@@ -557,7 +557,7 @@ fn inventory_avatar_uses_the_requested_size_and_position() {
             .display_list
             .iter()
             .find(|p| {
-                matches!(&p.op, forma_scene::DrawOp::NativeAsset { asset, .. }
+                matches!(&p.op, forma_projection::DrawOp::NativeAsset { asset, .. }
                 if asset.as_ref() == &expected)
             })
             .unwrap();
@@ -588,7 +588,7 @@ fn custom_slots_respect_explicit_size_position_and_absent_badges() {
     let icons = scene
         .display_list
         .iter()
-        .filter(|p| matches!(p.op, forma_scene::DrawOp::NativeAsset { .. }))
+        .filter(|p| matches!(p.op, forma_projection::DrawOp::NativeAsset { .. }))
         .map(|p| p.bounds)
         .collect::<Vec<_>>();
     assert_eq!(

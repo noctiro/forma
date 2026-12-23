@@ -2,7 +2,7 @@ mod payload;
 
 use crate::runtime::{ActivePage, PageState};
 use crate::{Connection, Error, Interaction, PageId, Runtime};
-use forma::scene::TargetId;
+use forma::projection::TargetId;
 use forma_model::Input;
 pub(super) use payload::{dialog_list, revision_list};
 use pumpkin::entity::player::Player;

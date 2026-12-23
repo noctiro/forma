@@ -15,10 +15,10 @@ use forma_assets::GlyphIndex;
 use forma_font_compiler::{GlyphRecipe, GlyphStream, HudWriter, RecipeRecorder};
 use forma_layout::active_modal;
 use forma_model::{Affine2, EngineError, Rect};
-use forma_scene::{DrawOp, HitSource, Modal, Primitive, ResolvedHits, SceneNode, Semantics};
+use forma_projection::{DrawOp, HitSource, Modal, Primitive, ResolvedHits, SceneNode, Semantics};
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
-type DrawingRun = (Option<Arc<forma_scene::PaintScope>>, Fragment);
+type DrawingRun = (Option<Arc<forma_projection::PaintScope>>, Fragment);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Fragment {
     drawing: Option<Arc<[DrawingRun]>>,
@@ -155,8 +155,8 @@ pub(super) struct RenderPlan {
     pub profile: forma_model::Profile,
     output: Output,
     pub nodes: Arc<[SceneNode]>,
-    pub layer_states: snapshot::Snapshot<forma_scene::LayerState>,
-    pub scroll_regions: Arc<[forma_scene::ScrollRegion]>,
+    pub layer_states: snapshot::Snapshot<forma_projection::LayerState>,
+    pub scroll_regions: Arc<[forma_projection::ScrollRegion]>,
     bindings: Arc<BTreeMap<String, Binding>>,
     sources: Arc<[HitSource]>,
 }
@@ -164,8 +164,8 @@ pub(super) struct RenderPlan {
 impl RenderPlan {
     pub fn layout_boxes<'a>(
         &self,
-        original: &'a [forma_scene::BoxInfo],
-    ) -> Cow<'a, [forma_scene::BoxInfo]> {
+        original: &'a [forma_projection::BoxInfo],
+    ) -> Cow<'a, [forma_projection::BoxInfo]> {
         let mut boxes = Cow::Borrowed(original);
         for (node, layer) in self.nodes.iter().zip(self.layer_states.iter()) {
             if node.group.is_some() {

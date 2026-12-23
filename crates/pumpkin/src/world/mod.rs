@@ -1,5 +1,3 @@
-mod motion;
-pub use motion::{PanelMotion, PanelPose};
 mod display;
 mod geometry;
 mod grid;
@@ -7,10 +5,12 @@ mod packet;
 mod viewer;
 mod wheel;
 
-use crate::{Connection, Error, Interaction, Key, Runtime, WorldPanelId, lock, report};
+use crate::{Connection, Error, Interaction, Key, Runtime, WorldId, lock, report};
 use display::Display;
+pub(crate) use display::models::{DisplayModel, Model, Native};
+pub(crate) use display::proxy::Proxy;
 use forma_render::WorldPanelFrame;
-pub use geometry::Facing;
+pub use forma_runtime::world::Facing;
 use geometry::Plane;
 use grid::{Grid, Region};
 use pumpkin::{entity::player::Player, server::Server, world::World};
@@ -41,7 +41,7 @@ impl Audience {
     pub fn only(players: impl IntoIterator<Item = Uuid>) -> Self {
         Self::Only(Arc::new(players.into_iter().collect()))
     }
-    fn allows(&self, id: Uuid) -> bool {
+    pub(crate) fn allows(&self, id: Uuid) -> bool {
         match self {
             Self::All => true,
             Self::Only(players) => players.contains(&id),
@@ -50,6 +50,10 @@ impl Audience {
 }
 #[derive(Clone)]
 pub(crate) struct Options {
+    pub gate: Option<Arc<PanelGate>>,
+    pub sessions: viewer::PanelSessions,
+    pub login: Option<Connection>,
+    pub roll: f32,
     pub world: Weak<World>,
     pub position: Point,
     pub opacity: u8,
@@ -61,8 +65,6 @@ pub(crate) struct Options {
     pub distance: f64,
     pub audience: Audience,
     pub interactive: bool,
-    pub personal: bool,
-    pub scope: forma_runtime::ScrollScope,
     pub motion: forma_render::motion::MotionPolicy,
     pub cursor_palette: forma_model::CursorPalette,
     pub reach: Option<f64>,
@@ -76,8 +78,97 @@ struct Aim {
     target: Option<usize>,
 }
 
+pub(crate) fn local_ray(
+    origin: forma_runtime::world::Transform3,
+    player: &Player,
+) -> Result<forma_runtime::world::Ray, Error> {
+    let eye = player.eye_position();
+    let direction = player.living_entity.entity.rotation().to_f64();
+    ray_from(origin, eye, direction)
+}
+pub(crate) fn ray_from(
+    origin: forma_runtime::world::Transform3,
+    eye: Point,
+    direction: Point,
+) -> Result<forma_runtime::world::Ray, Error> {
+    let inv = origin.inverse().map_err(|_| Error::Expired)?;
+    let local = |p: Point| {
+        inv.transform_point([p.x, p.y, p.z])
+            .map_err(|_| Error::Expired)
+    };
+    let start = local(eye)?;
+    let end = local(eye.add(&direction))?;
+    forma_runtime::world::Ray::new(start, std::array::from_fn(|i| end[i] - start[i]))
+        .map_err(|_| Error::Expired)
+}
+pub(crate) type InputSnapshot = Arc<Mutex<Option<Arc<forma_runtime::world::WorldPicker>>>>;
+pub(crate) struct PanelGate {
+    pub input: InputSnapshot,
+    pub node: forma_runtime::world::SpatialId,
+    pub basis: forma_runtime::world::Transform3,
+}
+impl PanelGate {
+    fn target(
+        &self,
+        player: &Player,
+        picker: &forma_runtime::world::WorldPicker,
+    ) -> Option<forma_runtime::world::SpatialId> {
+        let ray = local_ray(self.basis, player).ok()?;
+        let (id, hit) = picker.pick(ray)?;
+        hit.pixel.map(|_| id)
+    }
+}
+
+// A picker belongs to one presentation. Never call application geometry
+// while a panel lock is held. Recheck its publication before using the result.
+#[derive(Default)]
+struct PanelHits(
+    Vec<(
+        Arc<forma_runtime::world::WorldPicker>,
+        Option<forma_runtime::world::SpatialId>,
+    )>,
+);
+impl PanelHits {
+    fn check<'a>(
+        &mut self,
+        slot: &'a grid::Slot,
+        player: &Player,
+    ) -> (std::sync::MutexGuard<'a, Panel>, bool) {
+        let panel = lock(slot);
+        let Some(gate) = panel.options.gate.clone() else {
+            return (panel, true);
+        };
+        if panel.interaction_range(player).is_none() || !panel.visible(player, &player.world()) {
+            return (panel, false);
+        }
+        drop(panel);
+        let current = lock(&gate.input).clone();
+        let Some(picker) = current else {
+            return (lock(slot), false);
+        };
+        let target = if let Some((_, target)) = self.0.iter().find(|(g, _)| Arc::ptr_eq(g, &picker))
+        {
+            *target
+        } else {
+            let target = gate.target(player, &picker);
+            self.0.push((Arc::clone(&picker), target));
+            target
+        };
+        let panel = lock(slot);
+        let allowed = target == Some(gate.node)
+            && lock(&gate.input)
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(p, &picker))
+            && panel
+                .options
+                .gate
+                .as_ref()
+                .is_some_and(|g| Arc::ptr_eq(g, &gate));
+        (panel, allowed)
+    }
+}
+
 struct Panel {
-    movement: Option<Box<motion::Movement>>,
     options: Options,
     plane: Plane,
     frame: Arc<WorldPanelFrame<usize>>,
@@ -85,15 +176,16 @@ struct Panel {
     display: Display,
     sequence: u64,
     personal: HashMap<Connection, viewer::Personal>,
-    saved: HashMap<Connection, Arc<forma_runtime::Session>>,
-    owner: Weak<crate::schedule::Inbox>,
-    id: WorldPanelId,
     viewers: HashMap<Connection, Weak<Player>>,
 }
 impl Panel {
     fn visible(&self, player: &Player, world: &World) -> bool {
         if !self.options.shown
             || self.options.opacity == 0
+            || self
+                .options
+                .login
+                .is_some_and(|login| Connection::of(player).ok() != Some(login))
             || !self.options.audience.allows(player.gameprofile.id)
             || !self
                 .options
@@ -141,7 +233,7 @@ impl Panel {
         ids: &crate::transport::EntityIds,
         allow_focus: bool,
     ) -> Result<Option<Aim>, Error> {
-        let reach = self.interaction_range(player);
+        let reach = self.interaction_range(player).filter(|_| allow_focus);
         self.pair(player, user, ids, reach.is_some())?;
         self.viewers
             .entry(user)
@@ -206,13 +298,9 @@ impl Panel {
         if let Some(player) = self.viewers.remove(&user).and_then(|weak| weak.upgrade()) {
             self.display.untrack(&player);
         }
-        if self.personal.remove(&user).is_some_and(|p| p.bound)
-            && let Some(owner) = self.owner.upgrade()
-        {
-            owner.push(crate::schedule::Event::Detached(self.id, user));
-        }
+        self.personal.remove(&user);
         if !self.options.audience.allows(user.player) {
-            self.saved.remove(&user);
+            self.options.sessions.remove(user);
         }
         if self.viewers.is_empty() {
             self.display = Display::default();
@@ -221,32 +309,27 @@ impl Panel {
 }
 
 #[derive(Default)]
-pub(crate) struct Panels(Mutex<Grid>);
+pub(crate) struct Panels(Mutex<Grid>, pub(crate) display::proxy::Routes);
 impl Panels {
-    fn get(&self, id: WorldPanelId) -> Result<grid::Slot, Error> {
+    fn get(&self, id: WorldId) -> Result<grid::Slot, Error> {
         lock(&self.0).get(id).ok_or(Error::Expired)
     }
     pub fn mount(
         &self,
-        id: WorldPanelId,
+        id: WorldId,
         options: Options,
         frame: Arc<WorldPanelFrame<usize>>,
-        owner: Weak<crate::schedule::Inbox>,
     ) -> Result<(), Error> {
         let world = options.world.upgrade().ok_or(Error::Expired)?;
         let plane = Plane::new(&options, frame.profile())?;
         let region = Region::new(world.uuid, plane, options.distance);
         let panel = Panel {
-            movement: None,
             options,
             plane,
             frame,
             generation: 1,
             sequence: 1,
             personal: HashMap::new(),
-            saved: HashMap::new(),
-            owner,
-            id,
             display: Display::default(),
             viewers: HashMap::new(),
         };
@@ -255,20 +338,16 @@ impl Panels {
     }
     pub fn update(
         &self,
-        id: WorldPanelId,
+        id: WorldId,
         frame: Arc<WorldPanelFrame<usize>>,
         rebind: bool,
         index: &crate::GlyphIndex,
     ) -> Result<(), Error> {
         let slot = self.get(id)?;
         let mut panel = lock(&slot);
-        let mut frame = frame;
-        if panel.options.scope == forma_runtime::ScrollScope::Shared {
-            viewer::carry_scroll(&mut frame, &panel.frame, index, panel.options.motion)?;
-        }
         panel.publish(frame, rebind, index)
     }
-    pub fn configure(&self, id: WorldPanelId, f: impl FnOnce(&mut Options)) -> Result<(), Error> {
+    pub fn configure(&self, id: WorldId, f: impl FnOnce(&mut Options)) -> Result<(), Error> {
         let slot = self.get(id)?;
         let panel = &mut *lock(&slot);
         let mut next = panel.options.clone();
@@ -276,28 +355,26 @@ impl Panels {
         let changed = next.position != panel.options.position
             || next.width != panel.options.width
             || next.yaw != panel.options.yaw
+            || next.roll != panel.options.roll
             || next.pitch != panel.options.pitch
             || next.facing != panel.options.facing;
         if changed {
             next.interpolation = 0;
         }
         self.apply_options(id, panel, next)?;
-        if changed {
-            self.stop_move(panel)
-        }
         Ok(())
     }
-    fn apply_options(
-        &self,
-        id: WorldPanelId,
-        panel: &mut Panel,
-        next: Options,
-    ) -> Result<(), Error> {
+    fn apply_options(&self, id: WorldId, panel: &mut Panel, next: Options) -> Result<(), Error> {
         let world = next.world.upgrade().ok_or(Error::Expired)?;
         let plane = Plane::new(&next, panel.frame.profile())?;
         let old = &panel.options;
+        // Login ownership is fixed for the lifetime of this grid entry.
+        if next.login != old.login {
+            return Err(Error::Expired);
+        }
         let geometry = next.position != old.position
             || next.yaw != old.yaw
+            || next.roll != old.roll
             || next.pitch != old.pitch
             || next.width != old.width;
         let display_changed = geometry
@@ -321,9 +398,11 @@ impl Panels {
         }
         panel.plane = plane;
         panel.options = next;
-        panel
-            .saved
-            .retain(|user, _| panel.options.audience.allows(user.player));
+        if let Some(user) = panel.options.login
+            && !panel.options.audience.allows(user.player)
+        {
+            panel.options.sessions.remove(user);
+        }
         // Revoke pairings before sending the new pose or view range.
         let lost: Vec<_> = panel
             .viewers
@@ -351,25 +430,24 @@ impl Panels {
         }
         Ok(())
     }
-    pub fn active(&self, id: WorldPanelId) -> bool {
+    pub(crate) fn options(&self, id: WorldId) -> Result<Options, Error> {
+        let slot = self.get(id)?;
+        Ok(lock(&slot).options.clone())
+    }
+    pub fn active(&self, id: WorldId) -> bool {
         self.get(id)
             .is_ok_and(|slot| !lock(&slot).viewers.is_empty())
     }
-    pub fn generation(&self, id: WorldPanelId, player: &Player) -> Option<(u64, bool)> {
+    pub fn generation(&self, id: WorldId, player: &Player) -> Option<u64> {
         let slot = self.get(id).ok()?;
-        let panel = lock(&slot);
+        let (panel, allowed) = PanelHits::default().check(&slot, player);
+        allowed.then_some(())?;
         let user = Connection::of(player).ok()?;
         panel.viewers.get(&user)?;
-        (panel.visible(player, &player.world()) && panel.interaction_range(player).is_some()).then(
-            || {
-                (
-                    panel.current(user).2,
-                    panel.personal.get(&user).is_some_and(|p| p.bound),
-                )
-            },
-        )
+        (panel.visible(player, &player.world()) && panel.interaction_range(player).is_some())
+            .then(|| panel.current(user).2)
     }
-    pub fn remove(&self, id: WorldPanelId) {
+    pub fn remove(&self, id: WorldId) {
         let slot = lock(&self.0).remove(id);
         if let Some(slot) = slot {
             let mut panel = lock(&slot);
@@ -379,9 +457,9 @@ impl Panels {
         }
     }
     pub fn forget(&self, user: Connection) {
-        let slots = lock(&self.0).slots();
+        let slots = lock(&self.0).slots(user);
         for slot in slots {
-            lock(&slot).saved.remove(&user);
+            lock(&slot).options.sessions.remove(user);
         }
         self.suspend(user);
     }
@@ -398,9 +476,6 @@ impl Panels {
 
 impl Runtime {
     pub(crate) fn track_panels(&self, server: &Server) {
-        self.panels.advance_panels(std::time::Instant::now(), |e| {
-            report(&self.context, "panel motion", &e)
-        });
         let expired = {
             let mut g = lock(&self.panels.0);
             if g.is_empty() {
@@ -410,7 +485,7 @@ impl Runtime {
         };
         for id in expired {
             self.panels.remove(id);
-            self.retire_route(Key::WorldPanel(id));
+            self.retire_route(Key::World(id));
         }
         let mut candidates = Vec::new();
         let mut visible = Vec::new();
@@ -428,17 +503,28 @@ impl Runtime {
                 continue;
             };
             let world = player.world();
-            lock(&self.panels.0).candidates(world.uuid, player.eye_position(), &mut candidates);
+            lock(&self.panels.0).candidates(
+                user,
+                world.uuid,
+                player.eye_position(),
+                &mut candidates,
+            );
             visible.clear();
             let mut offer = false;
             let allow_focus = ready
+                && !lock(&self.captures).contains_key(&user)
                 && !candidates.is_empty()
                 && player.has_client_loaded()
                 && self.pages.with_frame(user, |_| Ok(())).is_err()
                 && self.compositor.visible(user, crate::DuringScreen::Hide);
             let mut nearest: Option<(grid::Slot, u64, Aim)> = None;
+            let mut hits = PanelHits::default();
             for (id, slot) in candidates.drain(..) {
-                let mut panel = lock(&slot);
+                let (mut panel, allowed) = if allow_focus {
+                    hits.check(&slot, &player)
+                } else {
+                    (lock(&slot), false)
+                };
                 if !panel.visible(&player, &world) {
                     continue;
                 }
@@ -451,21 +537,21 @@ impl Runtime {
                 }
                 let was_active = !panel.viewers.is_empty();
                 if !panel.viewers.contains_key(&user) {
-                    if panel.options.personal {
-                        panel.saved.entry(user).or_default();
-                        self.resume(Key::WorldPanel(id));
-                    } else {
-                        match panel.restore(user, &self.index) {
-                            Ok(true) => self.resume(Key::WorldPanel(id)),
-                            Err(error) => {
-                                report(&self.context, "restore world panel", &error);
-                                continue;
-                            }
-                            Ok(false) => {}
+                    match panel.restore(user, &self.index) {
+                        Ok(true) => self.resume(Key::World(id)),
+                        Err(error) => {
+                            report(&self.context, "restore world panel", &error);
+                            continue;
                         }
+                        Ok(false) => {}
                     }
                 }
-                let aim = match panel.track(&player, user, &self.compositor.ids, allow_focus) {
+                let aim = match panel.track(
+                    &player,
+                    user,
+                    &self.compositor.ids,
+                    allow_focus && allowed,
+                ) {
                     Ok(aim) => aim,
                     Err(error) => {
                         panel.detach(user);
@@ -474,7 +560,7 @@ impl Runtime {
                     }
                 };
                 if !was_active {
-                    self.resume(Key::WorldPanel(id));
+                    self.resume(Key::World(id));
                 }
                 visible.push(id);
                 if let Some(aim) = aim
@@ -525,9 +611,24 @@ impl Runtime {
         {
             return Ok(());
         }
+        if let Some((key, inbox)) = self.panels.1.route(user, entity_id) {
+            *cancelled = true;
+            if self.packs.ready(user) {
+                inbox.push(crate::schedule::Event::Spatial {
+                    key,
+                    player: Arc::downgrade(player),
+                    entity_id,
+                    button,
+                });
+            }
+            return Ok(());
+        }
+        if lock(&self.captures).contains_key(&user) {
+            return Ok(());
+        }
         let nearby = lock(&self.panels.0).nearby(user);
         for (id, slot) in nearby {
-            let mut panel = lock(&slot);
+            let panel = lock(&slot);
             if !panel.viewers.contains_key(&user) || !panel.current(user).1.owns(player, entity_id)
             {
                 continue;
@@ -536,49 +637,79 @@ impl Runtime {
             if !self.packs.ready(user) || !panel.visible(player, &player.world()) {
                 return Ok(());
             }
-            let Some((_, hit)) = panel.interaction_range(player).and_then(|reach| {
-                panel.plane.hit(player, reach, |x, y| {
-                    panel.current(user).0.pick_for(x, y, button)
-                })
-            }) else {
-                return Ok(());
-            };
-            if let Some(cue) = &hit.target.sound {
-                player.play_custom_sound(
-                    &cue.id,
-                    pumpkin_data::sound::SoundCategory::Master,
-                    &player.position(),
-                    cue.volume_f32(),
-                    cue.pitch_f32(),
-                );
-            }
-            let input = forma_runtime::input::press(
-                &hit,
-                button,
-                forma_model::Modifiers {
-                    shift: player.living_entity.entity.is_sneaking(),
-                },
-            );
-            let action = *hit.action;
-            let target = hit.target.id.0;
-            let generation = panel.current(user).2;
-            // The Java interaction packet has no release. The next aim sample restores hover.
-            let feedback = if panel.current(user).0.has_hover(target) {
-                panel
-                    .hint(user, target, true, self)
-                    .and_then(|()| panel.pair(player, user, &self.compositor.ids, true))
-            } else {
-                Ok(())
-            };
             drop(panel);
-            self.dispatch(Interaction {
-                player: Arc::downgrade(player),
-                key: Key::WorldPanel(id),
-                generation,
-                event: crate::InteractionEvent::Action { input, action },
-            })?;
-            return feedback;
+            self.press_panel(player, id, button)?;
+            return Ok(());
         }
         Ok(())
+    }
+
+    // A model proxy may also cover a panel. Give its controls the same
+    // priority as a direct click on a panel entity.
+    pub(crate) fn press_panel(
+        &self,
+        player: &Arc<Player>,
+        id: WorldId,
+        button: forma_model::MouseButton,
+    ) -> Result<bool, Error> {
+        let user = Connection::of(player)?;
+        let slot = self.panels.get(id)?;
+        let (mut panel, allowed) = PanelHits::default().check(&slot, player);
+        if !allowed || !panel.viewers.contains_key(&user) || !panel.visible(player, &player.world())
+        {
+            return Ok(true);
+        }
+        let Some((_, hit)) = panel.interaction_range(player).and_then(|reach| {
+            panel.plane.hit(player, reach, |x, y| {
+                panel.current(user).0.pick_for(x, y, button)
+            })
+        }) else {
+            return Ok(panel
+                .interaction_range(player)
+                .and_then(|reach| {
+                    panel.plane.hit(player, reach, |x, y| {
+                        Some(!matches!(
+                            panel.current(user).0.pointer_at(x, y),
+                            forma_render::PointerTarget::Background
+                        ))
+                    })
+                })
+                .is_none_or(|(_, blocked)| blocked));
+        };
+        if let Some(cue) = &hit.target.sound {
+            player.play_custom_sound(
+                &cue.id,
+                pumpkin_data::sound::SoundCategory::Master,
+                &player.position(),
+                cue.volume_f32(),
+                cue.pitch_f32(),
+            );
+        }
+        let input = forma_runtime::input::press(
+            &hit,
+            button,
+            forma_model::Modifiers {
+                shift: player.living_entity.entity.is_sneaking(),
+            },
+        );
+        let action = *hit.action;
+        let target = hit.target.id.0;
+        let generation = panel.current(user).2;
+        // The Java interaction packet has no release. The next aim sample restores hover.
+        let feedback = if panel.current(user).0.has_hover(target) {
+            panel
+                .hint(user, target, true, self)
+                .and_then(|()| panel.pair(player, user, &self.compositor.ids, true))
+        } else {
+            Ok(())
+        };
+        drop(panel);
+        self.dispatch(Interaction {
+            player: Arc::downgrade(player),
+            key: Key::World(id),
+            generation,
+            event: crate::InteractionEvent::Action { input, action },
+        })?;
+        feedback.map(|()| true)
     }
 }

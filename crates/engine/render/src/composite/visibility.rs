@@ -2,7 +2,7 @@ use super::{Filter, Pixel, Raster, sample_pixel, stamp_source};
 use forma_assets::GlyphIndex;
 use forma_font_compiler::Stamp;
 use forma_model::{EngineError, Rect};
-use forma_scene::{Hit, Projection};
+use forma_projection::{Hit, Projection};
 use std::sync::OnceLock;
 
 #[derive(Debug)]

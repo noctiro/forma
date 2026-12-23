@@ -3,7 +3,7 @@ use forma_assets::{Atlas, Glyph, GlyphIndex, Ink};
 use forma_font_compiler::{FlatMetrics, tile_rect};
 use forma_layout::Engine;
 use forma_model::{ActionId, Bindings, EngineError, Node, Profile, Rect, RenderBudget};
-use forma_scene::{Hit, Projection, TargetId};
+use forma_projection::{Hit, Projection, TargetId};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -150,11 +150,11 @@ pub struct NativeDialogFrame<Action> {
     profile: Profile,
     stream: Arc<GlyphStream>,
     /// Control labels and states associated with this dialog.
-    pub semantics: Arc<[forma_scene::Semantics]>,
+    pub semantics: Arc<[forma_projection::Semantics]>,
     hotspots: Arc<[Hotspot]>,
     moving: Arc<[TargetId]>,
     targets: Arc<[Hit]>,
-    boxes: Arc<[forma_scene::BoxInfo]>,
+    boxes: Arc<[forma_projection::BoxInfo]>,
     bindings: Arc<Bindings<Action>>,
 }
 
@@ -409,7 +409,7 @@ impl<Action> NativeDialogFrame<Action> {
     }
 
     /// Inspect the current layout boxes, accounting for retained edits.
-    pub fn layout_boxes(&self) -> std::borrow::Cow<'_, [forma_scene::BoxInfo]> {
+    pub fn layout_boxes(&self) -> std::borrow::Cow<'_, [forma_projection::BoxInfo]> {
         match self.plan.as_ref().and_then(|plan| plan.scene.as_ref()) {
             Some(plan) => plan.layout_boxes(&self.boxes),
             None => std::borrow::Cow::Borrowed(&self.boxes),

@@ -1,7 +1,7 @@
 //! Find potential blockers in the active modal without changing paint order.
 use super::compose::HitArea;
 use forma_model::Rect;
-use forma_scene::{HitSource, LayerState};
+use forma_projection::{HitSource, LayerState};
 use std::ops::Index;
 
 struct Entry {

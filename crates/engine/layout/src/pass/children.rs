@@ -3,7 +3,7 @@
 use super::{Context, Deferred, Pass};
 use crate::arrange::{self, LIMIT};
 use forma_model::{EngineError, Node, Overflow, Position, Rect, ScrollAxis, ScrollThumb};
-use forma_scene::ScrollRegion;
+use forma_projection::ScrollRegion;
 
 pub(super) struct ChildLayout {
     positions: Vec<Rect>,

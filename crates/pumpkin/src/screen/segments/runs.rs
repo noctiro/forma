@@ -1,7 +1,7 @@
 //! A viewport shift wraps the first and last text runs. A native object
 //! needs a separate spacing run so its own object fields stay intact.
 use crate::text;
-use forma::{drawing::RunFont, scene::SmolStr};
+use forma::{drawing::RunFont, projection::SmolStr};
 use forma_render::{Anchor, ComponentSize, GlyphRun, spacing, viewport_offset};
 use pumpkin_nbt::serializer::NbtWriteHelper;
 use std::sync::OnceLock;

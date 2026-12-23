@@ -1,6 +1,6 @@
 //! Offline Minecraft Java 26.4 native font importer. No font parsing runs on a server.
 use anyhow::{Context, Result, bail, ensure};
-pub use forma_scene::native_metrics::{FontFace, GlyphMetrics, NativeFonts};
+pub use forma_projection::native_metrics::{FontFace, GlyphMetrics, NativeFonts};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 use std::{
@@ -254,7 +254,7 @@ impl Import {
             let label = id.as_deref().unwrap_or("vanilla");
             for (&ch, &[width, bold]) in &self.overrides[i] {
                 ensure!(
-                    forma_scene::native_metrics::sanitize(ch) == Some(ch),
+                    forma_projection::native_metrics::sanitize(ch) == Some(ch),
                     "reserved override U+{:04X} in {label}",
                     u32::from(ch)
                 );
@@ -262,7 +262,7 @@ impl Import {
             }
             let mut glyphs = BTreeMap::new();
             for (ch, Metrics(width, bold)) in map {
-                if forma_scene::native_metrics::sanitize(ch) != Some(ch) {
+                if forma_projection::native_metrics::sanitize(ch) != Some(ch) {
                     continue;
                 }
                 let metric = GlyphMetrics::new(width, bold)

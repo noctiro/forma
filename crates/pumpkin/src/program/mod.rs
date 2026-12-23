@@ -3,11 +3,13 @@ mod scroll;
 mod shared;
 mod timers;
 use crate::{
-    Error, EventContext, Forma, Hud, Page, State, WorldPanel, declaration::BoundView, lock,
-    world::Point,
+    Error, EventContext, Forma, Hud, Page, State, WorldPlacement, declaration::BoundView, lock,
 };
 use forma_model::{Binding, EngineError, Input, Response};
-use forma_runtime::{Command, Program, Session, Store, SurfaceId, SurfaceKind, Timers};
+use forma_runtime::{
+    Program, Session, Store, SurfaceId, SurfaceKind, Timers,
+    driver::{AppDriver, Host, Requirement},
+};
 use pumpkin::world::World;
 use std::{
     convert::Infallible,
@@ -137,11 +139,17 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
         &self,
         message: M,
         context: forma_runtime::UpdateContext,
-        validate: impl FnOnce(&forma_runtime::Effects<M, E>) -> Result<(), Error>,
+        validate: impl FnMut(Requirement) -> Result<(), Error>,
     ) -> Result<forma_runtime::Effects<M, E>, Error> {
         self.state.try_update(|store| {
-            let update = store.stage(&self.program, message, context)?;
-            validate(&update.effects)?;
+            let update = AppDriver::stage(
+                store,
+                &self.program,
+                message,
+                context,
+                Error::from,
+                validate,
+            )?;
             Ok((update.store, update.effects))
         })
     }
@@ -231,52 +239,226 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
         Ok(hud)
     }
 
-    /// Bind a world panel. Configure its physical dimensions and audience before placing it.
-    ///
+    /// Create a retained world placement with one batch per model snapshot.
     /// # Errors
-    ///
-    /// Rejects unknown identifiers and surfaces other than world panels.
-    pub fn world_panel(
+    /// Rejects unknown entries and declarations of another surface kind.
+    pub fn world(&self, id: &str, world: &Arc<World>) -> Result<WorldPlacement, Error> {
+        self.world_with(id, world, None)
+    }
+
+    pub(crate) fn world_with(
         &self,
         id: &str,
         world: &Arc<World>,
-        position: Point,
-    ) -> Result<WorldPanel<Binding<M>>, Error> {
-        let SurfaceKind::WorldPanel(options) = self.program.surface(id)?.kind() else {
-            return Err(Error::InvalidInput("expected a world panel"));
-        };
-        let mount = self.mount(
-            id.into(),
-            forma_runtime::Navigator::default(),
-            Arc::clone(&self.initial),
-        );
-        let content = mount.content();
-        let owner = Arc::clone(&mount);
-        Ok(WorldPanel::new(world, position, content)
-            .cursor_palette(self.program.appearance().cursor.palette)
-            .on_dispatch(Arc::new(move |ctx, event| mount.dispatch(ctx, &event)))
-            .options(options)
-            .viewer(
-                self.program.surface(id)?.is_personal(),
-                move |user, session| {
-                    let surface = owner.host.program.surface(owner.id.as_str())?;
-                    Ok(owner.host.read(|model| {
-                        let viewer = Some(user.viewer());
-                        let theme = owner.host.program.surface_theme(
-                            surface,
-                            &owner.host.program.preferences(surface, model, viewer),
-                            Default::default(),
-                        );
-                        let locale = owner.host.locales.resolve(
-                            owner.host.program.catalog(),
-                            viewer.filter(|_| surface.is_personal()),
-                        );
-                        let root =
-                            surface.compose_localized(model, &theme, session, viewer, locale)?;
-                        BoundView::themed(root, None, &theme)
-                    })?)
-                },
-            ))
+        declaration: Option<Box<dyn Fn() -> forma_runtime::WorldView<'static, M> + Send + Sync>>,
+    ) -> Result<WorldPlacement, Error> {
+        if self.program.surface(id)?.kind() != SurfaceKind::World {
+            return Err(Error::InvalidInput("expected world surface"));
+        }
+        let owner = self.mount(id.into(), Default::default(), Arc::clone(&self.initial));
+        let host = self.clone();
+        let id = owner.id.clone();
+        let mut mount = forma_runtime::world::WorldMount::default();
+        let mut grants = std::collections::HashSet::new();
+        let mut bounds = std::collections::HashMap::new();
+        let mut visible_models = std::collections::HashMap::new();
+        let build: crate::api::scene::Build = Box::new(move |request| {
+            let (inputs, now, force, commands, engine) = match request {
+                crate::api::scene::Request::Present(
+                    inputs,
+                    now,
+                    force,
+                    commands,
+                    engine,
+                    revoked,
+                    invalidated,
+                    mount_id,
+                    context,
+                ) => {
+                    for user in invalidated {
+                        mount.invalidate_input(user.viewer());
+                    }
+                    for user in revoked {
+                        let viewer = user.viewer();
+                        grants.remove(&viewer);
+                        mount.revoke(viewer);
+                    }
+                    let audience: std::collections::HashSet<_> =
+                        inputs.iter().map(|i| i.user.viewer()).collect();
+                    grants.retain(|viewer| {
+                        let keep = audience.contains(viewer);
+                        if !keep {
+                            mount.revoke(*viewer);
+                        }
+                        keep
+                    });
+                    if let Err(error) =
+                        mount.advance_program(&host.program, &id, mount_id, now, |msg, ctx| {
+                            host.reduce(msg, ctx, |_| Ok(()))
+                        })
+                    {
+                        crate::report(context, "world animation", &error);
+                    }
+                    (inputs, now, force, commands, engine)
+                }
+                crate::api::scene::Request::Outcomes(now, events) => {
+                    if host.program.handles_world_animation() {
+                        return Err(Error::InvalidInput("program owns animation outcomes"));
+                    }
+                    *events = mount.take_animation_events(now);
+                    return Ok(None);
+                }
+                crate::api::scene::Request::Cancel(user, ticket) => {
+                    if mount
+                        .presentation(user.viewer())
+                        .is_some_and(|(t, _)| t == ticket)
+                    {
+                        mount.cancel_capture(user.viewer());
+                    }
+                    return Ok(None);
+                }
+                crate::api::scene::Request::Activate(gesture) => {
+                    let surface = host.program.surface(id.as_str())?;
+                    let revision = host
+                        .state
+                        .read(|store| {
+                            (declaration.is_some() || mount.matches_store(surface, store))
+                                .then_some(store.revision())
+                        })
+                        .ok_or(Error::Expired)?;
+                    gesture.dispatch(&mut mount, |ctx, previous, msg| {
+                        let actor =
+                            host.mount(id.clone(), Default::default(), Arc::clone(&previous));
+                        if !actor.accepts(ctx, &msg) {
+                            return Err(Error::InvalidInput("world action denied"));
+                        }
+                        let context = actor.context(ctx, previous.id())?;
+                        let effects = host.state.try_update(|store| {
+                            if store.revision() != revision {
+                                return Err(Error::Expired);
+                            }
+                            let staged = AppDriver::stage(
+                                store,
+                                &host.program,
+                                msg,
+                                context,
+                                Error::from,
+                                |r| actor.validate(ctx, r),
+                            )?;
+                            Ok((staged.store, staged.effects))
+                        })?;
+                        // Delivery errors occur after the model has accepted the pickup.
+                        let result = actor.execute(ctx, effects);
+                        Ok(crate::api::scene::Committed(
+                            actor.finish_viewer_update(ctx, &previous, result),
+                        ))
+                    })?;
+                    return Ok(None);
+                }
+            };
+            host.state.read(|store| {
+                let surface = host.program.surface(id.as_str())?;
+                bounds
+                    .retain(|user, _| inputs.iter().any(|l| l.offer.is_some() && &l.user == user));
+                let mut observers = Vec::with_capacity(inputs.len());
+                for login in inputs {
+                    let viewer = login.user.viewer();
+                    if let Some(offer) = &login.offer {
+                        if bounds
+                            .get(&login.user)
+                            .is_none_or(|(rev, _)| *rev != store.revision())
+                        {
+                            let geometry = if let Some(build) = &declaration {
+                                build().bounds_for(viewer)
+                            } else {
+                                surface.world_view(store.model())?.bounds_for(viewer)
+                            };
+                            bounds.insert(login.user, (store.revision(), geometry));
+                        }
+                        offer.set(login.near(&bounds[&login.user].1));
+                    }
+                    if grants.insert(viewer) {
+                        mount.grant(viewer);
+                    }
+                    if !login.focused {
+                        mount.cancel_capture(viewer);
+                    }
+                    if login.visible {
+                        observers.push(forma_runtime::world::Observer {
+                            viewer,
+                            session: &login.session,
+                            locale: host.locales.resolve(host.program.catalog(), Some(viewer)),
+                            accessibility: Default::default(),
+                        });
+                    }
+                }
+                let _changed = if let Some(build) = &declaration {
+                    let audience: Vec<_> = observers
+                        .into_iter()
+                        .map(|o| (o, host.program.appearance()))
+                        .collect();
+                    mount.present_views_in(0, &audience, now, |_| Ok(build()), engine)?
+                } else {
+                    mount.present_in(&host.program, id.as_str(), store, &observers, now, engine)?
+                };
+                let mut moved = false;
+                for command in commands {
+                    use crate::api::scene::Playback;
+                    moved |= match command {
+                        Playback::Named(scope, identity, action) => {
+                            mount.control(scope.as_ref(), identity, *action, now)? > 0
+                        }
+                        Playback::Node(node, action) => mount.control_node(*node, *action, now)?,
+                    };
+                }
+                let invalidate = moved || force;
+                mount.sample_groups(now, |viewers, dirty| {
+                    let motion = Arc::new(dirty.iter().copied().collect());
+                    for viewer in viewers {
+                        visible_models
+                            .entry(*viewer)
+                            .or_insert_with(crate::api::scene::Visibility::default)
+                            .motion = Some(Arc::clone(&motion));
+                    }
+                })?;
+                visible_models.retain(|user, _| mount.presentation(*user).is_some());
+                let mut output = Vec::new();
+                for input in inputs.iter().filter(|l| l.visible) {
+                    let viewer = input.user.viewer();
+                    let (ticket, instance) = mount.presentation(viewer).ok_or(Error::Expired)?;
+                    let visibility = visible_models.entry(viewer).or_default();
+                    // Reconciliation can advance retained peers before the regular sample.
+                    if !visibility.needs_projection(input, ticket, instance, invalidate) {
+                        continue;
+                    }
+                    let prefs = host
+                        .program
+                        .preferences(surface, store.model(), Some(viewer));
+                    let theme = host
+                        .program
+                        .surface_theme(surface, &prefs, Default::default());
+                    let callback = Arc::clone(&owner);
+                    let mut projected = crate::api::scene::project(
+                        input,
+                        ticket,
+                        instance,
+                        &theme,
+                        visibility.motion.take(),
+                        move |ctx, event| callback.dispatch(ctx, &event),
+                    )?;
+                    let hidden = std::mem::take(&mut projected.culled);
+                    if let Some(ids) = &projected.motion {
+                        mount.patch_culled(viewer, ticket, ids.iter().copied(), hidden);
+                    } else {
+                        mount.record_culled(viewer, ticket, hidden);
+                    }
+                    output.push(projected);
+                }
+                Ok((!output.is_empty()).then_some(output))
+            })
+        });
+        Ok(WorldPlacement::spatial(world, build)
+            .cursor_palette(self.program.appearance().cursor.palette))
     }
 }
 
@@ -300,20 +482,13 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
                     .host
                     .program
                     .surface_theme(surface, &prefs, Default::default());
-                // A private world has a passive empty base until its connection-specific frame arrives.
-                let root = if surface.is_personal()
-                    && matches!(surface.kind(), SurfaceKind::WorldPanel(_))
-                {
-                    forma_model::Node::new("empty")
-                } else {
-                    surface.compose_localized(
-                        store.model(),
-                        &theme,
-                        &session,
-                        mount.viewer.get().copied(),
-                        locale,
-                    )?
-                };
+                let root = surface.compose_localized(
+                    store.model(),
+                    &theme,
+                    &session,
+                    mount.viewer.get().copied(),
+                    locale,
+                )?;
                 BoundView::themed(root, placement, &theme)
             };
             let mut bound = if surface.is_memoized() {
@@ -332,7 +507,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
                 surface.kind(),
                 SurfaceKind::Screen
                     | SurfaceKind::NativeDialog(forma_runtime::NativeDialogMode::Live { .. })
-                    | SurfaceKind::WorldPanel(_)
+                    | SurfaceKind::World
             ) {
                 bound.publication = Some(crate::declaration::Publication {
                     session: Arc::clone(&mount.session),
@@ -425,7 +600,9 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
                 };
                 Page::deferred_form(fields, bind(true), bind(false))
             }
-            SurfaceKind::Hud(_) | SurfaceKind::WorldPanel(_) => unreachable!("checked page kind"),
+            SurfaceKind::Hud(_) | SurfaceKind::World => {
+                unreachable!("checked page kind")
+            }
         };
         Ok(page.on_dispatch(Arc::new(move |ctx, event| self.dispatch(ctx, &event))))
     }
@@ -486,19 +663,23 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
             }
         }
     }
-    fn update(self: &Arc<Self>, ctx: &EventContext<'_>, message: M) -> Result<(), Error> {
-        if self
-            .host
+    fn accepts(&self, ctx: &EventContext<'_>, message: &M) -> bool {
+        self.host
             .filter
             .as_ref()
-            .is_some_and(|allow| !allow(ctx, &message))
-        {
+            .is_none_or(|allow| allow(ctx, message))
+    }
+    fn update(self: &Arc<Self>, ctx: &EventContext<'_>, message: M) -> Result<(), Error> {
+        if !self.accepts(ctx, &message) {
             return Ok(());
         }
+        self.update_accepted(ctx, message)
+    }
+    fn update_accepted(self: &Arc<Self>, ctx: &EventContext<'_>, message: M) -> Result<(), Error> {
         let context = self.context(ctx, lock(&self.session).id())?;
-        let effects = self
-            .host
-            .reduce(message, context, |effects| self.validate(ctx, effects))?;
+        let effects = self.host.reduce(message, context, |requirement| {
+            self.validate(ctx, requirement)
+        })?;
         self.execute(ctx, effects)
     }
 
@@ -508,36 +689,27 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
         session: forma_runtime::SessionId,
     ) -> Result<forma_runtime::UpdateContext, Error> {
         let viewer = crate::Connection::of(ctx.player)?.viewer();
-        let mount = forma_runtime::MountId(match ctx.key {
+        let mount = forma_runtime::MountId(match ctx.application_key()? {
             crate::Key::Page(id) => id.0,
-            crate::Key::WorldPanel(id) => id.0,
+            crate::Key::World(id) => id.0,
             crate::Key::Hud(id) => id.0,
         });
-        Ok(forma_runtime::UpdateContext::Mounted {
+        Ok(AppDriver::context(
+            self.host.program.surface(self.id.as_str())?,
             viewer,
             mount,
             session,
-            surface: self.id.clone(),
-            source: ctx.input().into(),
-        })
+            ctx.input(),
+        ))
     }
 
-    fn validate(
-        &self,
-        ctx: &EventContext<'_>,
-        effects: &forma_runtime::Effects<M, E>,
-    ) -> Result<(), Error> {
-        if !ctx.is_open() {
-            return Err(Error::Expired);
+    fn validate(&self, ctx: &EventContext<'_>, requirement: Requirement) -> Result<(), Error> {
+        match requirement {
+            Requirement::Active if !ctx.is_open() => Err(Error::Expired),
+            Requirement::Delay(delay) => ctx.check_delay(delay),
+            Requirement::Push if ctx.page().is_some() => Ok(self.history.check_push()?),
+            Requirement::Active | Requirement::Push => Ok(()),
         }
-        for command in effects.as_slice() {
-            match command {
-                Command::After(delay, _) => ctx.check_delay(*delay)?,
-                Command::OpenPage(_) if ctx.page().is_some() => self.history.check_push()?,
-                _ => {}
-            }
-        }
-        Ok(())
     }
 
     fn execute(
@@ -545,60 +717,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
         ctx: &EventContext<'_>,
         effects: forma_runtime::Effects<M, E>,
     ) -> Result<(), Error> {
-        let mut effects = effects.into_iter().peekable();
-        while let Some(effect) = effects.next() {
-            match effect {
-                Command::SetLocale(pref) => self.host.locales.set(&ctx.ui(), ctx.player, pref)?,
-                Command::OpenPage(id) => {
-                    let mut history = self.history.clone();
-                    if ctx.page().is_some() {
-                        history.push((self.id.clone(), Arc::clone(&lock(&self.session))))?;
-                    }
-                    ctx.open_page(
-                        self.host
-                            .mount(id, history, Arc::clone(&self.host.initial))
-                            .page()?,
-                    )?;
-                }
-                Command::Back => {
-                    let mut history = self.history.clone();
-                    if let Some((id, session)) = history.pop() {
-                        ctx.open_page(self.host.mount(id, history, session).page()?)?;
-                    } else {
-                        ctx.close()?;
-                    }
-                }
-                Command::ClosePage => ctx.close()?,
-                Command::Focus(id) => {
-                    Arc::make_mut(&mut lock(&self.session)).request_focus(id);
-                    ctx.request_render();
-                }
-                Command::Animation(id, command) => {
-                    Arc::make_mut(&mut lock(&self.session)).animate(id, command);
-                    ctx.request_render();
-                }
-                Command::ScrollTo(id, pos) => {
-                    Arc::make_mut(&mut lock(&self.session)).scroll_to(id, pos);
-                    ctx.request_render();
-                }
-                Command::ScrollBy(id, delta) => {
-                    Arc::make_mut(&mut lock(&self.session)).scroll_by(id, delta);
-                    ctx.request_render();
-                }
-                Command::External(effect) => {
-                    (self.host.external)(ctx, effect)?;
-                    if !ctx.is_open() {
-                        break;
-                    }
-                }
-                Command::After(delay, message) => {
-                    if enqueue_timers(&self.timers, ctx.elapsed, delay, message, &mut effects) {
-                        self.schedule(ctx)?;
-                    }
-                }
-            }
-        }
-        Ok(())
+        AppDriver::deliver(effects, &mut PumpkinHost { mount: self, ctx })
     }
     fn schedule(self: &Arc<Self>, ctx: &EventContext<'_>) -> Result<(), Error> {
         let next = lock(&self.timers).next_due();
@@ -625,5 +744,79 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
                 result
             }
         })
+    }
+}
+
+struct PumpkinHost<'a, 'b, S, M, E> {
+    mount: &'a Arc<ProgramMount<S, M, E>>,
+    ctx: &'a EventContext<'b>,
+}
+impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> Host<M, E>
+    for PumpkinHost<'_, '_, S, M, E>
+{
+    type Error = Error;
+    fn edit(&mut self, change: impl FnOnce(&mut Session)) {
+        change(Arc::make_mut(&mut lock(&self.mount.session)));
+        self.ctx.request_render();
+    }
+    fn locale(&mut self, pref: forma_i18n::LocalePreference) -> Result<(), Error> {
+        self.mount
+            .host
+            .locales
+            .set(&self.ctx.ui(), self.ctx.player, pref)
+    }
+    fn open(&mut self, id: SurfaceId) -> Result<(), Error> {
+        let m = self.mount;
+        let mut history = m.history.clone();
+        if self.ctx.page().is_some() {
+            history.push((m.id.clone(), Arc::clone(&lock(&m.session))))?;
+        }
+        self.ctx.open_page(
+            m.host
+                .mount(id, history, Arc::clone(&m.host.initial))
+                .page()?,
+        )?;
+        Ok(())
+    }
+    fn back(&mut self) -> Result<(), Error> {
+        let mut history = self.mount.history.clone();
+        if let Some((id, session)) = history.pop() {
+            self.ctx
+                .open_page(self.mount.host.mount(id, history, session).page()?)?;
+        } else {
+            self.ctx.close()?;
+        }
+        Ok(())
+    }
+    fn close(&mut self) -> Result<(), Error> {
+        self.ctx.close()
+    }
+    fn external(&mut self, effect: E) -> Result<std::ops::ControlFlow<()>, Error> {
+        (self.mount.host.external)(self.ctx, effect)?;
+        Ok(if self.ctx.is_open() {
+            std::ops::ControlFlow::Continue(())
+        } else {
+            std::ops::ControlFlow::Break(())
+        })
+    }
+    fn schedule(
+        &mut self,
+        timers: impl Iterator<Item = (std::time::Duration, M)>,
+    ) -> Result<(), Error> {
+        if matches!(self.ctx.key, crate::Key::World(_)) {
+            for (delay, message) in timers {
+                let host = self.mount.host.clone();
+                let id = self.mount.id.clone();
+                let session = lock(&self.mount.session).id();
+                self.ctx.world_after(delay, session, move |ctx, previous| {
+                    let viewer = host.mount(id, Default::default(), Arc::clone(&previous));
+                    let result = viewer.update(ctx, message);
+                    viewer.finish_viewer_update(ctx, &previous, result)
+                })?;
+            }
+        } else if enqueue_timers(&self.mount.timers, self.ctx.elapsed, timers) {
+            self.mount.schedule(self.ctx)?;
+        }
+        Ok(())
     }
 }

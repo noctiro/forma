@@ -76,7 +76,7 @@ For a moving layer that should stay aligned with the logical pixel grid, set `la
 | Surface | Default visual cadence |
 | --- | --- |
 | Screen and HUD | 50 ms |
-| World content and physical trajectories | 100 ms, or 50 ms with `WorldPanelOptions::motion(MotionPolicy::Tick)` |
+| World content and physical trajectories | 100 ms at the economy cadence |
 | Live native dialog | 200 ms |
 | Snapshot native dialog and native form | No animation wakeups |
 
@@ -142,7 +142,7 @@ Control IDs are assigned before clipping and stacking. [Targets and shortcut sco
 
 The renderer keeps hit regions in paint order. The [occlusion pass](../crates/engine/layout/src/pass/occlusion.rs) indexes clipped bounds in the active modal. Only later, overlapping regions can hide a control. Exact coverage uses the original shape and transform. The pass reuses row buffers while computing coverage. A fully hidden control has no active target.
 
-Picking borrows transforms and clip chains from the current layer snapshot. Each [hit target](../crates/engine/scene/src/input.rs) has a `HitBox` with its key, bounds and clip. Read the layout snapshot for constraints, padding and styling. `HitRegions` stores a single rectangle inline and allocates more space for split or curved regions.
+Picking borrows transforms and clip chains from the current layer snapshot. Each [hit target](../crates/engine/projection/src/input.rs) has a `HitBox` with its key, bounds and clip. Read the layout snapshot for constraints, padding and styling. `HitRegions` stores a single rectangle inline and allocates more space for split or curved regions.
 
 The tooltip lives in an anchored layer keyed by the owner. The `HitSource::has_tooltip` and `Hit::has_tooltip` flags tell the input handler when to show it. A tooltip alone never creates a click binding.
 
@@ -196,9 +196,9 @@ Movement is sampled at client tick boundaries. Prediction cannot add display fra
 
 ### World panels
 
-The [world adapter](../crates/pumpkin/src/world/) indexes panels in 32-block cells. It checks world identity, audience, pack readiness, distance and chunk delivery before pairing a viewer. Position is the panel center. The canvas aspect ratio and physical width determine its height. `Facing::Fixed` supports interaction. `Vertical` and `Camera` are read-only billboard modes.
+The [world adapter](../crates/pumpkin/src/world/) indexes panels in 32-block cells. It checks world identity, audience, pack readiness, distance and chunk delivery before pairing a viewer. The mount position is the scene origin. A panel’s local position gives its center relative to its parent. The canvas aspect ratio and physical width determine its height. `Facing::Fixed` supports interaction. `Vertical` and `Camera` are read-only billboard modes.
 
-For a read-only panel, read `WorldPanelHandle::pose()`, edit its position, yaw and pitch, width or opacity, then call `animate_to`. Chain absolute destinations with `PanelMotion::to(...).then(...)` and pass the path to `play_motion`. A repeating path returns to the original pose at the cycle boundary. End the path there for a continuous loop. `set_motion_paused` freezes the clock and `cancel_motion` retains the last applied pose. A direct geometry edit stops the path. An interactive panel rejects physical trajectories because client interpolation would separate its visible surface from server ray picking.
+Use `WorldHandle::pose()` to read the current origin and `set_transform` to move the entire placement. Put motion on the relevant spatial nodes. A parent’s `layout_transition` governs changes to the placement of its direct children. A child’s `transition` governs its own property changes. A relative `animation` runs after both transforms. The server uses the sampled pose for picking.
 
 Java draws all glyphs in a text display at one depth. To prevent z-fighting, the [compiler](../crates/engine/font-compiler/src/pen/flat.rs) groups non-overlapping drawings into planes in paint order. Each plane uses a full-bright virtual `TextDisplayEntity`. Adjacent planes are spaced 1/1024 block apart along the panel normal. Native text and client sprites use separate planes from baked text, shapes and scroll indicators. A difference in a client font can shift a label but cannot move its scrollbar. Overlapping drawings preserve paint order. Each plane has a stable identity based on static or retained content, kind and ordinal. The adapter can keep an unchanged plane and its packet when a different plane changes. Hiding the last drawing on a plane releases that display. A fully hidden panel can have zero text planes.
 
@@ -212,7 +212,7 @@ For nearby operators, virtual `InteractionEntity` boxes cover the clickable area
 
 The wheel uses the same ray and visibility checks. [Scrolling](player-sessions.md#scrollable-world-panels) requires no interaction boxes. Tooltip content belongs to the viewer who is aiming at the control.
 
-The nearest eligible control under the native crosshair gets focus corners. The same display includes a small semantic icon when the visible bounds are at least 36 × 24 pixels. An arrow or hidden cursor leaves only the corners on a real target. A standalone hint never creates a click proxy. The panel uses the theme palette or `WorldPanel::cursor_palette` and always follows the measured ray. Viewers with the same marker share the display. Moving within that target sends no new metadata. The display is released when the last viewer looks away.
+The nearest eligible control under the native crosshair gets focus corners. The same display includes a small semantic icon when the visible bounds are at least 36 × 24 pixels. An arrow or hidden cursor leaves only the corners on a real target. A standalone hint never creates a click proxy. The panel uses the theme palette or `WorldPlacement::cursor_palette` and always follows the measured ray. Viewers with the same marker share the display. Moving within that target sends no new metadata. The display is released when the last viewer looks away.
 
 ### Native dialogs and forms
 

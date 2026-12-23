@@ -2,7 +2,7 @@ use super::{FlatMetrics, Glyphs, Output, Pen, Stamp, StampKind, TILE_SIZES};
 use crate::GlyphStream;
 use forma_assets::{Atlas, Glyph, GlyphIndex, GlyphPlacement, GlyphTransaction, Ink, RunFont};
 use forma_model::{EngineError, Profile, Rect};
-use forma_scene::StaticBatch;
+use forma_projection::StaticBatch;
 
 /// Compile static drawing within an existing glyph transaction.
 ///
@@ -302,7 +302,7 @@ fn draw_at(
     let mut rows = false;
     let mut absolute = false;
     for item in batch.items() {
-        use forma_scene::DrawOp;
+        use forma_projection::DrawOp;
         match &item.op {
             DrawOp::Vector { .. } | DrawOp::NativeText { .. } | DrawOp::NativeAsset { .. } => {
                 rows = true
@@ -478,9 +478,10 @@ fn planes_at(
         };
         let native = matches!(
             item.op,
-            forma_scene::DrawOp::NativeText { .. } | forma_scene::DrawOp::NativeAsset { .. }
+            forma_projection::DrawOp::NativeText { .. }
+                | forma_projection::DrawOp::NativeAsset { .. }
         );
-        let scaled = matches!(item.op, forma_scene::DrawOp::NativeAsset { .. });
+        let scaled = matches!(item.op, forma_projection::DrawOp::NativeAsset { .. });
         if scaled
             && let Some(reason) =
                 FlatMetrics::World.unsupported_image(forma_assets::positioning::ObjectQuad {
@@ -522,7 +523,7 @@ fn planes_at(
             planes.push((Vec::new(), Output::new(profile), native));
         }
         let (occupied, output, _) = &mut planes[depth];
-        if scaled && let forma_scene::DrawOp::NativeAsset { asset, .. } = &item.op {
+        if scaled && let forma_projection::DrawOp::NativeAsset { asset, .. } = &item.op {
             occupied.push(area);
             push_image(
                 output,

@@ -1,23 +1,18 @@
 //! Coalesce adjacent delayed commands and check mount liveness at delivery.
 use crate::{Error, lock};
-use forma_runtime::{Command, Timers};
+use forma_runtime::Timers;
 use std::{sync::Mutex, time::Duration};
 
 // Adjacent delays share one lock and wake registration. Stop before a command
 // that may invoke user code, replace the wake or close this page.
-pub(super) fn enqueue_timers<M, E>(
+pub(super) fn enqueue_timers<M>(
     timers: &Mutex<Timers<M>>,
     elapsed: Duration,
-    delay: Duration,
-    message: M,
-    effects: &mut std::iter::Peekable<impl Iterator<Item = Command<M, E>>>,
+    batch: impl Iterator<Item = (Duration, M)>,
 ) -> bool {
     let mut timers = lock(timers);
     let previous = timers.next_due();
-    timers.schedule(elapsed, delay, message);
-    while let Some(Command::After(delay, message)) =
-        effects.next_if(|cmd| matches!(cmd, Command::After(..)))
-    {
+    for (delay, message) in batch {
         timers.schedule(elapsed, delay, message);
     }
     timers.next_due() != previous
@@ -48,25 +43,13 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
-    fn consecutive_delays_stop_at_external_effects_and_keep_tie_order() {
+    fn consecutive_delays_keep_tie_order() {
         #[derive(Debug, PartialEq)]
         struct Message(u32);
         let timers = Mutex::new(Timers::default());
         let now = Duration::from_millis(12);
         let delay = Duration::from_millis(4);
-        let mut commands = (1..1024)
-            .map(|i| Command::After(delay, Message(i)))
-            .chain([
-                Command::External(()),
-                Command::After(Duration::ZERO, Message(1024)),
-            ])
-            .peekable();
-        enqueue_timers(&timers, now, delay, Message(0), &mut commands);
-        assert!(matches!(commands.next(), Some(Command::External(()))));
-        assert!(matches!(
-            commands.next(),
-            Some(Command::After(_, Message(1024)))
-        ));
+        enqueue_timers(&timers, now, (0..1024).map(|i| (delay, Message(i))));
         let mut queue = lock(&timers);
         assert_eq!(queue.next_due(), Some(now + delay));
         assert_eq!(
@@ -82,9 +65,7 @@ mod tests {
             enqueue_timers(
                 &timers,
                 Duration::from_millis(now),
-                Duration::from_millis(delay),
-                now,
-                &mut std::iter::empty::<Command<u64>>().peekable(),
+                std::iter::once((Duration::from_millis(delay), now)),
             )
         };
         assert!(enqueue(0, 300));

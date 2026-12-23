@@ -47,8 +47,8 @@ fn rules_view(rules: &Rules) -> View<'_, Msg> {
 let app = Program::new(|| Rules { teams: true, size: 4, ranked: false }, update)
     .screen("rules", rules_view);
 let mut store = app.store();
-let _ = store.update(&app, Msg::Teams(false));
-let _ = store.update(&app, Msg::Size(8));
+let _ = store.update(&app, Msg::Teams(false)).expect("model update");
+let _ = store.update(&app, Msg::Size(8)).expect("model update");
 assert_eq!(store.model().size, 4);
 let _ = rules_view(store.model()).resolve(app.appearance())?;
 # Ok::<(), EngineError>(())

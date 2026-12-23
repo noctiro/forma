@@ -41,11 +41,11 @@ let app = Program::new(|| false, update)
     });
 app.validate()?;
 let mut store = app.store();
-let commands = store.update(&app, Msg::Start);
+let commands = store.update(&app, Msg::Start).expect("model update");
 commands.validate(&app, app.surface("status")?.id())?;
 assert!(commands.validate(&app, app.surface("notice")?.id()).is_err());
 assert!(!*store.model());
-let _ = store.update(&app, Msg::Ready);
+let _ = store.update(&app, Msg::Ready).expect("model update");
 assert!(*store.model());
 # Ok::<(), EngineError>(())
 ```
@@ -134,20 +134,20 @@ let app = Program::new(|| String::from("North"), update)
     .native_form("edit", |name| NativeForm::new("Team")
         .text("name", "Name", name.as_str(), 24), Msg::Submitted);
 let mut state = app.store();
-let open = state.update(&app, Msg::Edit);
+let open = state.update(&app, Msg::Edit).expect("model update");
 open.validate(&app, app.surface("team")?.id())?;
 let editor = app.surface("edit")?;
 let form = editor.fields(state.model()).expect("registered native form");
 form.validate()?;
-let back = state.update(&app, editor.submit(None).expect("cancel message"));
+let back = state.update(&app, editor.submit(None).expect("cancel message")).expect("model update");
 back.validate(&app, editor.id())?;
 assert_eq!(state.model(), "North");
 
 // Reopen the form and submit an edited name.
-let _ = state.update(&app, Msg::Edit);
+let _ = state.update(&app, Msg::Edit).expect("model update");
 let response = FormValues([("name".into(), FormValue::Text(" South ".into()))].into());
 form.validate_values(&response)?;
-let _ = state.update(&app, editor.submit(Some(response)).expect("submit message"));
+let _ = state.update(&app, editor.submit(Some(response)).expect("submit message")).expect("model update");
 assert_eq!(state.model(), "South");
 # Ok::<(), EngineError>(())
 ```

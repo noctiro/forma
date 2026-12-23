@@ -5,20 +5,23 @@ pub(crate) mod locale;
 mod mount;
 mod phase;
 mod prepare;
+pub(crate) mod scene;
 mod service;
 mod spec;
 mod wheel;
 pub(crate) use wheel::{Dispatch, WheelUpdate};
 
 use crate::{
-    Connection, Error, HudId, Key, Package, PageId, Runtime, State, WorldPanelId, lock,
+    Connection, Error, HudId, Key, Package, PageId, Runtime, State, WorldId, lock,
     schedule::{Event, Inbox},
 };
-pub use handles::{EventContext, HudHandle, PageHandle, WorldPanelHandle};
+pub use handles::{EventContext, HudHandle, PageHandle, WorldHandle};
 use mount::Mount;
 use phase::Phase;
 use pumpkin::{entity::player::Player, plugin::Context};
-pub use spec::{FormAction, Hud, NativeDialogPage, NativeFormPage, Page, ScreenPage, WorldPanel};
+pub use spec::{
+    FormAction, Hud, NativeDialogPage, NativeFormPage, Page, ScreenPage, WorldPlacement,
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -42,7 +45,7 @@ struct Client {
     package: Package,
     inbox: Arc<Inbox>,
     mounts: Mutex<HashMap<Key, Entry>>,
-    pending_viewers: Mutex<std::collections::HashSet<(WorldPanelId, Connection)>>,
+    scenes: Mutex<HashMap<Key, Arc<scene::Slot>>>,
     frames: prepare::Frames,
     start: Instant,
     stopped: AtomicBool,
@@ -142,19 +145,18 @@ impl Forma {
             .mount(Mount::new(key, surface, feed, Some(player))?, None)?;
         Ok(HudHandle::new(&self.0, key))
     }
-    /// Place a panel in its configured world and return a weak handle.
-    ///
+    /// Mount the display hierarchy returned by ProgramHost::world.
     /// # Errors
-    ///
-    /// Reports invalid content, placement or runtime registration failures.
-    pub fn place_world_panel<A: PartialEq + Send + Sync + 'static>(
-        &self,
-        panel: WorldPanel<A>,
-    ) -> Result<WorldPanelHandle, Error> {
-        let key = Key::WorldPanel(WorldPanelId(self.0.runtime()?.next()?));
-        let (surface, feed) = panel.prepare(key, &self.0.inbox)?;
-        self.0.mount(Mount::new(key, surface, feed, None)?, None)?;
-        Ok(WorldPanelHandle::new(&self.0, key))
+    /// Propagates mount, geometry and resource validation errors.
+    pub fn place_world(&self, world: WorldPlacement) -> Result<WorldHandle, Error> {
+        let key = Key::World(WorldId(self.0.runtime()?.next()?));
+        let slot = scene::Slot::new(key, world.options, world.profile, world.source)?;
+        let mut scenes = lock(&self.0.scenes);
+        if self.0.stopped.load(Ordering::Acquire) {
+            return Err(Error::Expired);
+        }
+        scenes.insert(key, Arc::new(slot));
+        Ok(WorldHandle::new(&self.0, key))
     }
     /// Stop this client, close all mounts and release any runtime it owns.
     ///
@@ -167,9 +169,17 @@ impl Forma {
             return Ok(());
         }
         client.frames.shutdown();
+        let scenes = std::mem::take(&mut *lock(&client.scenes));
         let Some(rt) = client.runtime.get() else {
             return Ok(());
         };
+        // The shared host survives a business plugin shutdown. Retire our
+        // capture routes before dropping scene state and child canvases.
+        lock(&rt.captures).retain(|_, capture| !scenes.contains_key(&capture.key));
+        for key in scenes.keys() {
+            client.inbox.cancel(*key);
+        }
+        drop(scenes);
         let mounts = std::mem::take(&mut *lock(&client.mounts));
         let mut result = Ok(());
         for (key, Entry { slot: mount, .. }) in mounts {
@@ -264,6 +274,10 @@ impl Client {
         }
     }
     fn close(&self, key: Key) -> Result<(), Error> {
+        let scene = lock(&self.scenes).remove(&key);
+        if let Some(slot) = scene {
+            return slot.close(self);
+        }
         if let Ok(slot) = self.get(key) {
             lock(&slot).close(self.runtime()?)?;
         }

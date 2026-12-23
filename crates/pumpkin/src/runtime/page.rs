@@ -18,7 +18,7 @@ pub(crate) struct ActivePage<Action> {
 }
 
 pub(crate) enum PageState<Action> {
-    NativeDialog(std::collections::HashMap<forma::scene::TargetId, Action>),
+    NativeDialog(std::collections::HashMap<forma::projection::TargetId, Action>),
     LiveNativeDialog(Box<LiveNativeDialog<Action>>),
     NativeForm(FormDialog<Action>),
     Screen(Box<ActiveScreen<Action>>),

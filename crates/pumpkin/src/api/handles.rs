@@ -13,6 +13,7 @@ use std::{
 pub struct EventContext<'a> {
     pub(super) client: &'a Arc<Client>,
     pub(crate) key: Key,
+    pub(super) login: Weak<Player>,
     /// Player responsible for this event.
     pub player: &'a Player,
     pub(super) input: &'a Input,
@@ -29,13 +30,24 @@ impl EventContext<'_> {
         EventContext {
             client: self.client,
             key: self.key,
+            login: Weak::clone(&self.login),
             player: self.player,
             elapsed: self.elapsed,
             input,
         }
     }
 
+    pub(crate) fn application_key(&self) -> Result<Key, Error> {
+        if matches!(self.key, Key::World(_)) && self.client.scene(self.key).is_none() {
+            let slot = self.client.get(self.key)?;
+            return Ok(lock(&slot).owner);
+        }
+        Ok(self.key)
+    }
     pub(crate) fn is_open(&self) -> bool {
+        if self.client.scene(self.key).is_some() {
+            return true;
+        }
         self.client
             .runtime()
             .and_then(|rt| rt.route(self.key))
@@ -43,13 +55,39 @@ impl EventContext<'_> {
     }
 
     pub(crate) fn check_delay(&self, delay: Duration) -> Result<(), Error> {
-        let slot = self.client.get(self.key)?;
-        let start = lock(&slot).phase.started().ok_or(Error::Expired)?;
+        if matches!(self.key, Key::World(_)) {
+            return self
+                .client
+                .start
+                .elapsed()
+                .checked_add(delay)
+                .and_then(|at| self.client.start.checked_add(at))
+                .map(|_| ())
+                .ok_or(Error::InvalidInput("deadline exceeds clock range"));
+        }
+        let start = {
+            let slot = self.client.get(self.key)?;
+            lock(&slot).phase.started().ok_or(Error::Expired)?
+        };
         self.elapsed
             .checked_add(delay)
             .and_then(|at| start.checked_add(at))
             .ok_or(Error::InvalidInput("deadline exceeds clock range"))?;
         Ok(())
+    }
+
+    pub(crate) fn world_after(
+        &self,
+        delay: Duration,
+        session: forma_model::SessionId,
+        callback: impl FnOnce(&EventContext<'_>, Arc<forma_runtime::Session>) -> Result<(), Error>
+        + Send
+        + 'static,
+    ) -> Result<(), Error> {
+        self.client
+            .scene(self.application_key()?)
+            .ok_or(Error::Expired)?
+            .schedule(self, delay, session, callback)
     }
 
     pub(crate) fn viewport_session(
@@ -59,7 +97,7 @@ impl EventContext<'_> {
         let user = crate::Connection::of(self.player)?;
         let rt = self.client.runtime()?;
         match self.key {
-            Key::WorldPanel(id) => rt.panels.session(id, user, shared),
+            Key::World(id) => rt.panels.session(id, user),
             Key::Page(id) => rt.pages.with_frame(user, |page| {
                 if page.id != id {
                     return Err(Error::Expired);
@@ -80,24 +118,21 @@ impl EventContext<'_> {
         if Arc::ptr_eq(previous, &session) {
             return Ok(());
         }
-        let Key::WorldPanel(id) = self.key else {
+        let Key::World(id) = self.key else {
             return Err(Error::Expired);
         };
         let user = crate::Connection::of(self.player)?;
+        if let Some(scene) = self.client.scene(self.key) {
+            return scene.save(user, previous, session);
+        }
         self.client
             .runtime()?
             .panels
             .save(id, user, previous, session)?;
-        lock(&self.client.pending_viewers).insert((id, user));
         Ok(())
     }
     pub(crate) fn request_render(&self) {
-        if let Key::WorldPanel(id) = self.key
-            && self
-                .client
-                .runtime()
-                .is_ok_and(|rt| rt.panels.per_viewer(id))
-        {
+        if matches!(self.key, Key::World(_)) {
             return;
         }
         self.client
@@ -128,7 +163,7 @@ impl EventContext<'_> {
     ///
     /// Reports failures while releasing the surface or its presentation.
     pub fn close(&self) -> Result<(), Error> {
-        self.client.close(self.key)
+        self.client.close(self.application_key()?)
     }
     /// Clone the plugin's [`Forma`] client for subsequent operations.
     pub fn ui(&self) -> Forma {
@@ -178,7 +213,8 @@ macro_rules! handle {
             /// Whether the runtime still has a route for this mount.
             pub fn is_open(&self) -> bool {
                 self.client.upgrade().is_some_and(|client| {
-                    client.runtime().and_then(|rt| rt.route(self.key)).is_ok()
+                    lock(&client.scenes).contains_key(&self.key)
+                        || client.runtime().and_then(|rt| rt.route(self.key)).is_ok()
                 })
             }
             /// Release the mount if it is still present. Repeated calls are harmless.
@@ -199,6 +235,9 @@ macro_rules! handle {
             /// Reports expired mounts and patches the current frame cannot apply.
             pub fn patch(&self, patch: FramePatch) -> Result<(), Error> {
                 let client = self.client()?;
+                if let Some(scene) = client.scene(self.key) {
+                    return scene.patch(&client, None, &patch);
+                }
                 let slot = client.get(self.key)?;
                 lock(&slot).patch(&client, patch)
             }
@@ -207,7 +246,7 @@ macro_rules! handle {
 }
 handle!(PageHandle);
 handle!(HudHandle);
-handle!(WorldPanelHandle);
+handle!(WorldHandle);
 macro_rules! visibility {
     ($name:ident) => {
         impl $name {
@@ -229,6 +268,9 @@ macro_rules! visibility {
             }
             fn visibility(&self, shown: bool) -> Result<(), Error> {
                 let client = self.client()?;
+                if let Some(scene) = client.scene(self.key) {
+                    return scene.configure(&client, |o| o.shown = shown);
+                }
                 let slot = client.get(self.key)?;
                 lock(&slot).visibility(&client, shown)
             }
@@ -236,7 +278,7 @@ macro_rules! visibility {
     };
 }
 visibility!(HudHandle);
-visibility!(WorldPanelHandle);
+visibility!(WorldHandle);
 impl PageHandle {
     pub(crate) fn wake_at(
         &self,
@@ -323,15 +365,98 @@ macro_rules! timer {
 timer!(PageHandle);
 timer!(HudHandle);
 
-impl WorldPanelHandle {
+impl WorldHandle {
+    /// Resolve the current namespace of a panel with an explicit spatial identity.
+    /// # Errors
+    /// Reports a missing placement or an absent or ambiguous identity.
+    pub fn panel_namespace(&self, identity: &str) -> Result<forma_model::NodeId, Error> {
+        self.client()?
+            .scene(self.key)
+            .ok_or(Error::Expired)?
+            .panel_namespace(identity)
+    }
+    /// Apply a patch only to the requested panel namespace.
+    /// # Errors
+    /// Reports absent panels and unsupported patches.
+    pub fn patch_panel(
+        &self,
+        panel: &forma_model::NodeId,
+        patch: &FramePatch,
+    ) -> Result<(), Error> {
+        let client = self.client()?;
+        client
+            .scene(self.key)
+            .ok_or(Error::Expired)?
+            .patch(&client, Some(panel), patch)
+    }
+
     fn configure(&self, change: impl FnOnce(&mut crate::world::Options)) -> Result<(), Error> {
-        let Key::WorldPanel(id) = self.key else {
+        let Key::World(id) = self.key else {
             return Err(Error::Expired);
         };
         let client = self.client()?;
+        if let Some(scene) = client.scene(self.key) {
+            return scene.configure(&client, change);
+        }
         let slot = client.get(self.key)?;
         let _guard = lock(&slot);
         client.runtime()?.panels.configure(id, change)
+    }
+    /// Queue playback for a named spatial animation at the next world tick.
+    /// Omitting the scope applies the command to all matching logical branches.
+    /// # Errors
+    /// Rejects an expired scene or a low-level drawing.
+    pub fn control(
+        &self,
+        scope: Option<forma_runtime::WorldScope>,
+        identity: impl Into<String>,
+        command: forma_model::AnimationCommand,
+    ) -> Result<(), Error> {
+        let client = self.client()?;
+        let scene = client
+            .scene(self.key)
+            .ok_or(Error::Unavailable("world animation"))?;
+        scene.playback(super::scene::Playback::Named(
+            scope,
+            identity.into(),
+            command,
+        ))
+    }
+    /// Queue a command for one logical clip. Retired node identities are ignored.
+    /// # Errors
+    /// Fails if this placement has closed or has no world scene.
+    pub fn control_node(
+        &self,
+        node: forma_runtime::world::WorldNodeId,
+        command: forma_model::AnimationCommand,
+    ) -> Result<(), Error> {
+        self.client()?
+            .scene(self.key)
+            .ok_or(Error::Unavailable("world animation"))?
+            .playback(super::scene::Playback::Node(node, command))
+    }
+    /// Consume named clip completions once, including when the audience is empty.
+    /// # Errors
+    /// Fails for a low-level drawing or an unavailable scene.
+    pub fn take_animation_events(
+        &self,
+    ) -> Result<Vec<forma_runtime::world::AnimationEvent>, Error> {
+        let client = self.client()?;
+        let scene = client
+            .scene(self.key)
+            .ok_or(Error::Unavailable("world animation"))?;
+        scene.outcomes(client.start.elapsed())
+    }
+    /// Set a scene's origin, orientation and uniform scale in one change.
+    /// # Errors
+    /// Rejects an expired scene or a transform outside the display limits.
+    pub fn set_transform(&self, pose: forma_runtime::world::Transform3) -> Result<(), Error> {
+        self.configure(|o| {
+            let [x, y, z] = pose.position();
+            o.position = Point::new(x, y, z);
+            [o.yaw, o.pitch, o.roll] = pose.angles().map(|a| a as f32);
+            o.width = pose.scale();
+        })
     }
     /// Move the center of this panel in its world.
     ///
@@ -352,21 +477,13 @@ impl WorldPanelHandle {
             o.pitch = pitch;
         })
     }
-    /// Change the physical width while retaining the logical canvas size.
+    /// Set the number of blocks per local scene unit.
     ///
     /// # Errors
     ///
     /// Rejects an expired panel or invalid width.
-    pub fn set_width_blocks(&self, width: f64) -> Result<(), Error> {
+    pub fn set_scale(&self, width: f64) -> Result<(), Error> {
         self.configure(|options| options.width = width)
-    }
-    /// Change how the panel faces viewers.
-    ///
-    /// # Errors
-    ///
-    /// Rejects an expired panel or a facing incompatible with its input bindings.
-    pub fn set_facing(&self, facing: crate::Facing) -> Result<(), Error> {
-        self.configure(|options| options.facing = facing)
     }
     /// Change the viewing radius in blocks.
     ///
@@ -412,52 +529,19 @@ impl WorldPanelHandle {
         self.configure(|o| o.reach = Some(distance))
     }
 }
-impl WorldPanelHandle {
-    fn panels(
-        &self,
-        f: impl FnOnce(&crate::world::Panels, crate::WorldPanelId) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let Key::WorldPanel(id) = self.key else {
+impl WorldHandle {
+    /// Current placement transform in world coordinates.
+    /// # Errors
+    /// Rejects removed mounts and invalid transforms.
+    pub fn pose(&self) -> Result<forma_runtime::world::Transform3, Error> {
+        let Key::World(id) = self.key else {
             return Err(Error::Expired);
         };
         let client = self.client()?;
-        f(&client.runtime()?.panels, id)
-    }
-    /// Current authoritative pose.
-    /// # Errors
-    /// Returns an error after removal.
-    pub fn pose(&self) -> Result<crate::PanelPose, Error> {
-        let Key::WorldPanel(id) = self.key else {
-            return Err(Error::Expired);
+        let options = match client.scene(self.key) {
+            Some(scene) => scene.options(),
+            None => client.runtime()?.panels.options(id)?,
         };
-        self.client()?.runtime()?.panels.pose(id)
-    }
-    /// Move a read-only panel to an absolute pose.
-    /// # Errors
-    /// Rejects invalid poses and interactive or expired panels.
-    pub fn animate_to(
-        &self,
-        pose: crate::PanelPose,
-        motion: forma_model::Motion,
-    ) -> Result<(), Error> {
-        self.play_motion(crate::PanelMotion::to(pose, motion))
-    }
-    /// Replace the current path starting at the last published pose.
-    /// # Errors
-    /// Rejects invalid destinations and interactive or expired panels.
-    pub fn play_motion(&self, path: crate::PanelMotion) -> Result<(), Error> {
-        self.panels(|p, id| p.animate(id, path))
-    }
-    /// Freeze movement or continue from the frozen pose.
-    /// # Errors
-    /// Returns an error after removal.
-    pub fn set_motion_paused(&self, paused: bool) -> Result<(), Error> {
-        self.panels(|p, id| p.control_move(id, Some(paused)))
-    }
-    /// Stop at the last published pose.
-    /// # Errors
-    /// Returns an error after removal.
-    pub fn cancel_motion(&self) -> Result<(), Error> {
-        self.panels(|p, id| p.control_move(id, None))
+        super::scene::origin(&options)
     }
 }

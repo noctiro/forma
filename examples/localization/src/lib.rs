@@ -82,44 +82,48 @@ fn panel_view(party: &Party) -> View<'_, Action> {
 /// # Errors
 /// Reports invalid registrations.
 pub fn workbench() -> Result<Workbench, EngineError> {
-    let app = Program::with_model(
-        || Party {
-            count: 3,
-            public: true,
-            name: "Alex".into(),
-        },
-        update,
-    )
-    .localization(&strings::CATALOG)
-    .screen("party", panel_view)
-    .world_panel_for_viewer(
-        "board",
-        WorldPanelOptions::interactive(Profile::new(320, 144), ScrollScope::PerViewer),
-        |model, _| {
-            column([
-                text(strings::party()).title(),
-                text(strings::members(model.count)).height(32),
-                button(strings::add()).on_press(Action::Add).size(128, 36),
-            ])
-            .align(Align::Center)
-            .gap(8)
-            .padding(12)
-        },
-    )
-    .native_form_localized(
-        "settings",
-        |party, locale| {
-            forma::model::NativeForm::new(locale.text(strings::party()))
-                .toggle("public", locale.text(strings::public()), party.public)
-                .submit_label(locale.text(strings::save()))
-                .cancel_label(locale.text(strings::cancel()))
-        },
-        |values| {
-            values
-                .and_then(|v| v.bool("public").ok())
-                .map_or(Action::Save, Action::Public)
-        },
-    );
+    let party = |count| Party {
+        count,
+        public: true,
+        name: "Alex".into(),
+    };
+    let mut app = Program::with_model(move || party(3), update)
+        .localization(&strings::CATALOG)
+        .screen("party", panel_view)
+        .world("board", |model| {
+            world::panel_with(
+                column([
+                    text(strings::party()).title(),
+                    text(strings::members(model.count)).height(32),
+                    button(strings::add()).on_press(Action::Add).size(128, 36),
+                ])
+                .align(Align::Center)
+                .gap(8)
+                .padding(12),
+                world::PanelOptions::new().resolution([320, 144]),
+            )
+        })
+        .native_form_localized(
+            "settings",
+            |party, locale| {
+                forma::model::NativeForm::new(locale.text(strings::party()))
+                    .toggle("public", locale.text(strings::public()), party.public)
+                    .submit_label(locale.text(strings::save()))
+                    .cancel_label(locale.text(strings::cancel()))
+            },
+            |values| {
+                values
+                    .and_then(|v| v.bool("public").ok())
+                    .map_or(Action::Save, Action::Public)
+            },
+        );
+    // Flat displays encode the baseline in the glyph. Sample the digit metrics
+    // and plural branches as well as the initial three-member layout.
+    for count in (0..=11).chain([100, 1_000, u32::MAX]) {
+        if count != 3 {
+            app = app.sample(party(count));
+        }
+    }
     Ok(Workbench::program("Localization", app)?
         .font(include_bytes!("../fonts/Arabic.ttf").to_vec()))
 }

@@ -59,7 +59,7 @@ impl WheelUpdate {
                         .map(|next| RetainedFrame::Screen(frame, Arc::new(next))),
                 })
             }
-            Key::WorldPanel(id) => {
+            Key::World(id) => {
                 let (frame, motion) = rt.panels.wheel_frame(id, user, event.generation)?;
                 let update = frame.scrolled_batch_at(
                     &rt.index,
@@ -108,11 +108,11 @@ impl WheelUpdate {
             (None, Key::Page(id)) if rt.revision(player, id)?.interaction == self.generation => {
                 Ok(())
             }
-            (None, Key::WorldPanel(id))
+            (None, Key::World(id))
                 if rt
                     .panels
                     .generation(id, player)
-                    .is_some_and(|(current, _)| current == self.generation) =>
+                    .is_some_and(|current| current == self.generation) =>
             {
                 Ok(())
             }
@@ -127,9 +127,9 @@ impl WheelUpdate {
                     screen.commit(Arc::clone(next), crate::screen::Update::Patch)
                 })
             }
-            (Some(RetainedFrame::Panel(previous, next)), Key::WorldPanel(id)) => rt
-                .panels
-                .commit_wheel(id, user, previous, next, managed, &rt.index),
+            (Some(RetainedFrame::Panel(previous, next)), Key::World(id)) => {
+                rt.panels.commit_wheel(id, user, previous, next, managed)
+            }
             _ => Err(Error::Expired),
         }
     }

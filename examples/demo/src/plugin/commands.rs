@@ -42,6 +42,7 @@ pub(super) fn register(context: &Arc<Context>, demo: &Arc<Showcase>) -> Result<(
     demos = demos.then(literal("clear").executes(executor(Request::Clear)));
     let root = command("forma", DESCRIPTION)
         .executes(open(DemoPage::Home))
+        .then(literal("showroom").executes(executor(Request::Showroom)))
         .then(demos);
     context.register_command(root, PERMISSION);
     Ok(())
@@ -69,7 +70,7 @@ impl CommandExecutor for Open {
                 .unwrap_or_else(|_| catalog.resolve(&player.config.load().locale));
             let key = match self.request {
                 Request::Open(_) => crate::msg::menu_failed(),
-                Request::Clear => crate::msg::surface_failed(),
+                Request::Clear | Request::Showroom => crate::msg::surface_failed(),
             };
             context
                 .source

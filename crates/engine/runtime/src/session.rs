@@ -75,6 +75,7 @@ pub struct SessionSample {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Session {
     pub(crate) sampling: bool,
+    panels: Option<Arc<std::collections::HashMap<NodeId, Arc<Session>>>>,
     identity: Identity,
     request_sequence: u64,
     publication: u64,
@@ -122,10 +123,39 @@ impl Session {
     }
     /// Whether two sessions have equivalent inputs to a view factory.
     pub fn same_view(&self, other: &Self) -> bool {
+        self.same_panels(other) && self.same_local_view(other)
+    }
+    pub(crate) fn same_local_view(&self, other: &Self) -> bool {
         self.viewports == other.viewports
             && self.pending_focus == other.pending_focus
             && self.animation_requests == other.animation_requests
     }
+    /// Snapshot independent panel inputs for a single observer.
+    pub fn world(panels: Arc<std::collections::HashMap<NodeId, Arc<Self>>>) -> Self {
+        Self {
+            panels: (!panels.is_empty()).then_some(panels),
+            ..Self::default()
+        }
+    }
+    /// Read the session associated with this logical canvas.
+    pub fn panel(&self, namespace: &NodeId) -> Option<&Self> {
+        self.panels.as_ref()?.get(namespace).map(AsRef::as_ref)
+    }
+    fn same_panels(&self, other: &Self) -> bool {
+        match (&self.panels, &other.panels) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.len() == b.len()
+                        && a.iter().all(|(id, x)| {
+                            b.get(id)
+                                .is_some_and(|y| Arc::ptr_eq(x, y) || x.same_view(y))
+                        }))
+            }
+            _ => false,
+        }
+    }
+
     /// Whether successful publication needs to consume a focus, scroll or animation request.
     pub fn has_pending_requests(&self) -> bool {
         self.pending_focus.is_some()
@@ -205,7 +235,10 @@ impl Session {
         {
             return false;
         }
-        self.publication = self.publication.wrapping_add(1);
+        let Some(next) = self.publication.checked_add(1) else {
+            return false;
+        };
+        self.publication = next;
         let sequence = sample.through;
         self.diagnostics.clear();
         self.animation_requests

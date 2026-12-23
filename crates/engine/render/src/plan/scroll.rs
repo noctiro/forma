@@ -1,7 +1,7 @@
 //! The same paint order, blockers, clips and parent chain drive both presentations.
 use super::RenderPlan;
 use forma_model::{ActionId, EngineError, Rect, ScrollInput, Shape};
-use forma_scene::{Geometry, HitSource, ScrollRegion};
+use forma_projection::{Geometry, HitSource, ScrollRegion};
 use std::sync::Arc;
 
 // Cursor appearance and binding identity do not affect wheel routing.
@@ -568,7 +568,7 @@ impl RenderPlan {
                 )
                 && to != r.offset
             {
-                r.flight = Some(Box::new(forma_scene::ScrollFlight {
+                r.flight = Some(Box::new(forma_projection::ScrollFlight {
                     from: r.offset,
                     to,
                     start,
@@ -655,7 +655,7 @@ impl RenderPlan {
                 r.flight = None;
             } else {
                 let flight = r.flight.get_or_insert_with(|| Box::new(*f));
-                **flight = forma_scene::ScrollFlight { sampled: now, ..*f };
+                **flight = forma_projection::ScrollFlight { sampled: now, ..*f };
             }
             if r.offset != offset {
                 moves.push((id, offset));

@@ -1,5 +1,5 @@
 use forma_model::{Affine2, EngineError, Layer};
-use forma_scene::{Geometry, HitSource, LayerState, SceneNode};
+use forma_projection::{Geometry, HitSource, LayerState, SceneNode};
 use std::{
     ops::{Index, IndexMut},
     sync::Arc,

@@ -8,7 +8,7 @@ use forma_font_compiler::{
     FlatMetrics, GlyphStream, RecipeRecorder, StampKind, TILE_SIZES, tile_rect,
 };
 use forma_model::{Bindings, EngineError, Profile};
-use forma_scene::{Hit, Projection};
+use forma_projection::{Hit, Projection};
 
 use std::sync::Arc;
 

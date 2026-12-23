@@ -11,9 +11,10 @@
 //!    `generation` for targeted input. A visual change alone can preserve it.
 //! 3. Stage an update with [`PreviewSession::dispatch`] or [`PreviewSession::advance`].
 //!    Render again before sending more input. A failed render preserves the last frame.
-//! 4. Use [`PreviewSession::pixels_hd`] for a complete image. When applying
-//!    consecutive snapshots, [`PreviewSession::pixels_into`] can redraw a region
-//!    into a reusable buffer. Fetch a full image after skipping a snapshot.
+//! 4. For worlds, send camera rays through [`PreviewSession::world_gesture`] and
+//!    read individual tiles with [`PreviewSession::panel_pixels_into`].
+//!    For screens, [`PreviewSession::pixels_into`] can redraw a region into a
+//!    reusable buffer. Fetch a full image after skipping a snapshot.
 //!
 //! # Cargo features
 //!
@@ -40,14 +41,16 @@ mod snapshot;
 #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
 mod wasm;
 mod workbench;
+mod world;
+pub use world::{WorldObject, WorldScene, WorldTarget, inspect as inspect_world};
 
 pub use app::{
     PreviewApp, PreviewContext, PreviewDownload, PreviewEntry, PreviewEnvironment, PreviewMeta,
-    PreviewNotes, PreviewState, PreviewSurface, PreviewTiming, PreviewUpdate,
+    PreviewNotes, PreviewState, PreviewSurface, PreviewTiming, PreviewUpdate, WorldFrame,
 };
 pub use bundle::PreviewBundle;
 pub use error::PreviewError;
-pub use protocol::{RequestError, WorldHover};
+pub use protocol::{RayGesture, RequestError, WorldHover};
 pub use raster::{PreviewViewport, RasterOptions, Rasterizer, WORLD_ALPHA_CUTOFF};
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub use server::{RunningServer, ServerConfig, serve, spawn};

@@ -1,5 +1,5 @@
 //! A local renderer below the transparent HUD. Its clock never sends UI requests.
-mod gpu;
+pub(super) mod gpu;
 mod renderer;
 use super::Ui;
 use leptos::prelude::*;

@@ -2,8 +2,8 @@
 use super::{Layout, span_style};
 use crate::Engine;
 use forma_model::{EngineError, Font, RichText, TextAlign, TextRun, Typography};
-use forma_scene::native_metrics::TextAdvance;
-use forma_scene::{Constraint, Paragraph, native_metrics};
+use forma_projection::native_metrics::TextAdvance;
+use forma_projection::{Constraint, Paragraph, native_metrics};
 use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

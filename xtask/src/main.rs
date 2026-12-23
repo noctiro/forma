@@ -29,7 +29,7 @@ fn main() -> Result<()> {
         let rest = &rest[..rest.len() - usize::from(check)];
         let (path, data) = match rest {
             [jar, assets] if command == "vanilla" => (
-                root().join("crates/engine/scene/src/native-26.4.bin"),
+                root().join("crates/engine/projection/src/native-26.4.bin"),
                 forma_native_fonts::vanilla(Path::new(jar), Path::new(assets))?,
             ),
             [pack, config, out] if command == "import" => {
@@ -88,7 +88,72 @@ fn run(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
+// The low-level rasterizer still has a world_panel method. Only forbid
+// registration on Workbench and the obsolete surface and scrolling APIs.
+fn check_world_api(path: &Path) -> Result<()> {
+    for item in std::fs::read_dir(path)? {
+        let item = item?;
+        let path = item.path();
+        let kind = item.file_type()?;
+        if kind.is_dir() && item.file_name() != "target" {
+            check_world_api(&path)?;
+        } else if kind.is_file()
+            && matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("rs" | "md" | "toml")
+            )
+        {
+            let text = std::fs::read_to_string(&path)?;
+            for name in [
+                "WorldPanelOptions",
+                "WorldPanelHandle",
+                "FixedScene",
+                "FixedPanel",
+                "FixedModel",
+                "PanelPose",
+                "PanelMotion",
+                "into_fixed_",
+                "compose_fixed_",
+                "world_panel_for_viewer",
+                "place_world_panel",
+                "ScrollScope",
+                "PerViewer",
+                "forma-scene",
+                "forma::scene",
+                "interactive_world_panel",
+                "Workbench::world_panel",
+                "PreviewSurface::WorldPanel",
+                "fn world_panels(",
+                "fn selected_panel(",
+                ".billboard(",
+                ".set_facing(",
+                ".width_blocks(",
+                ".set_width_blocks(",
+                "Request::WorldHover",
+                "representative_samples",
+            ] {
+                ensure!(
+                    !text.contains(name),
+                    "retired API {name} in {}",
+                    path.display()
+                );
+            }
+            if path.starts_with("crates/preview/src/workbench") {
+                ensure!(
+                    !text.contains("pub fn world_panel("),
+                    "retired panel registration in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn lint() -> Result<()> {
+    for dir in ["crates", "docs", "examples"] {
+        check_world_api(Path::new(dir))?;
+    }
     run(cargo().args(["fmt", "--all", "--check"]))?;
     run(cargo().args([
         "clippy",

@@ -76,6 +76,7 @@ pub(super) struct Ui {
     pub viewport: RwSignal<crate::PreviewViewport>,
     pub requested_viewport: StoredValue<crate::PreviewViewport>,
     pub carriers: RwSignal<bool>,
+    pub cameras: StoredValue<HashMap<(usize, usize), (u64, super::world::Camera)>>,
     pub drafts: StoredValue<HashMap<WindowId, (usize, forma_model::FormValues)>>,
     pub delivery: RwSignal<Delivery>,
     tick_pending: RwSignal<bool>,
@@ -125,6 +126,7 @@ impl Ui {
             .unwrap_or_default();
         let snapshot = RwSignal::new(Arc::new(snapshot));
         Self {
+            cameras: StoredValue::new(HashMap::new()),
             drafts: StoredValue::new(HashMap::new()),
             delivery: RwSignal::new(Delivery::Pending { isolated: false }),
             tick_pending: RwSignal::new(false),
@@ -389,7 +391,7 @@ pub(super) fn observe(ui: Ui, client: u64) {
         return;
     }
     Effect::new(move |_| {
-        let (revision, next) = ui.snapshot.with(|s| (s.visual_revision, s.next_ms));
+        let (revision, next) = ui.snapshot.with(|s| (s.visual_revision, s.wake_ms()));
         let Some(delay) = next.filter(|_| !ui.paused.get() && ui.delivery.get().ready()) else {
             ui.clock.set_value(None);
             return;
@@ -597,7 +599,7 @@ pub(super) async fn run(
             Command::Tick(revision) => {
                 if ui.paused.get_untracked()
                     || revision != current.visual_revision
-                    || current.next_ms.is_none()
+                    || current.wake_ms().is_none()
                     || document().hidden()
                 {
                     ui.tick_pending.set(false);

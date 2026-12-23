@@ -1,206 +1,16 @@
+pub use forma_motion::{
+    AnimationCommand, AnimationOutcome, Bezier, Decay, Easing, Motion, Repeat, Spring, Timeline,
+};
+impl From<forma_motion::MotionError> for EngineError {
+    fn from(error: forma_motion::MotionError) -> Self {
+        match error {
+            forma_motion::MotionError::Field(name) => Self::Field(name),
+            forma_motion::MotionError::Layout(reason) => Self::Layout(reason),
+        }
+    }
+}
 use crate::EngineError;
 use serde::{Deserialize, Serialize};
-/// Curve mapping elapsed time to interpolation progress.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum Easing {
-    /// Advance at a constant rate.
-    #[default]
-    Linear,
-    /// Cubic acceleration.
-    EaseIn,
-    /// Symmetric cubic acceleration and deceleration.
-    EaseInOut,
-    /// Equal discrete intervals.
-    Steps(std::num::NonZeroU32),
-    /// Damped unit displacement.
-    Spring(Spring),
-    /// Decelerate along a cubic curve.
-    EaseOut,
-    /// Follow a custom cubic Bézier timing curve.
-    Bezier(Bezier),
-}
-
-/// Validated control points between the endpoints `(0, 0)` and `(1, 1)`.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "[f64; 4]")]
-pub struct Bezier([f64; 4]);
-
-impl Eq for Bezier {}
-impl TryFrom<[f64; 4]> for Bezier {
-    type Error = EngineError;
-    fn try_from(points: [f64; 4]) -> Result<Self, EngineError> {
-        if !points.iter().all(|value| value.is_finite())
-            || ![points[0], points[2]]
-                .iter()
-                .all(|value| (0.0..=1.0).contains(value))
-        {
-            return Err(EngineError::Field("cubic bezier".into()));
-        }
-        Ok(Self(points))
-    }
-}
-impl Easing {
-    /// Construct a curve from `[x1, y1, x2, y2]`.
-    ///
-    /// # Errors
-    ///
-    /// Rejects non-finite coordinates or x coordinates outside the unit interval.
-    pub fn cubic_bezier(points: [f64; 4]) -> Result<Self, EngineError> {
-        Ok(Self::Bezier(Bezier::try_from(points)?))
-    }
-    /// Evaluate the curve after clamping input progress to the unit interval.
-    pub fn apply(self, progress: f64) -> f64 {
-        let progress = progress.clamp(0., 1.);
-        if progress == 0. || progress == 1. {
-            return progress;
-        }
-        match self {
-            Self::Linear => progress,
-            Self::EaseIn => progress.powi(3),
-            Self::EaseInOut if progress < 0.5 => 4. * progress.powi(3),
-            Self::EaseInOut => 1. - 4. * (1. - progress).powi(3),
-            Self::Steps(n) => (progress * f64::from(n.get())).floor() / f64::from(n.get()),
-            Self::Spring(s) => s.sample(progress * s.seconds(), 0.).0,
-            Self::EaseOut => 1. - (1. - progress).powi(3),
-            Self::Bezier(Bezier([first_x, first_y, last_x, last_y])) => {
-                let curve = |time: f64, first: f64, last: f64| {
-                    3. * (1. - time) * time * ((1. - time) * first + time * last) + time.powi(3)
-                };
-                let (mut low, mut high) = (0., 1.);
-                for _ in 0..22 {
-                    let middle = (low + high) * 0.5;
-                    if curve(middle, first_x, last_x) < progress {
-                        low = middle;
-                    } else {
-                        high = middle;
-                    }
-                }
-                curve((low + high) * 0.5, first_y, last_y)
-            }
-        }
-    }
-}
-
-/// Duration and easing for an animated change between retained frames.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[must_use]
-pub struct Motion {
-    /// Length of the transition in milliseconds.
-    pub duration_ms: u32,
-    /// Curve used to interpolate intermediate values.
-    pub easing: Easing,
-}
-impl Motion {
-    // Four steps at the default screen cadence. Start promptly, cover most
-    // of the distance in the middle, then settle without overshooting.
-    pub(crate) const STATE: Self = Self {
-        duration_ms: 200,
-        easing: Easing::Bezier(Bezier([1. / 3., 0.1, 2. / 3., 1.])),
-    };
-
-    /// Create a 150 millisecond ease-out transition.
-    pub const fn new() -> Self {
-        Self {
-            duration_ms: 150,
-            easing: Easing::EaseOut,
-        }
-    }
-    /// Set the duration in milliseconds.
-    pub const fn duration_ms(mut self, duration: u32) -> Self {
-        self.duration_ms = duration;
-        self
-    }
-    /// Choose the interpolation curve.
-    pub const fn easing(mut self, easing: Easing) -> Self {
-        self.easing = easing;
-        self
-    }
-}
-impl Default for Motion {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Damped harmonic oscillator specified by natural angular frequency and damping ratio.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "[f64; 2]")]
-pub struct Spring([f64; 2]);
-impl Eq for Spring {}
-impl TryFrom<[f64; 2]> for Spring {
-    type Error = EngineError;
-    fn try_from([w, z]: [f64; 2]) -> Result<Self, EngineError> {
-        if !(0.1..=1000.).contains(&w) || !(0.01..=10.).contains(&z) {
-            return Err(EngineError::Field("spring frequency or damping".into()));
-        }
-        Ok(Self([w, z]))
-    }
-}
-impl Spring {
-    /// A slightly underdamped spring.
-    pub const fn gentle() -> Self {
-        Self([16., 0.85])
-    }
-    /// Natural settling time used when scaling a spring to a clip duration.
-    pub fn seconds(self) -> f64 {
-        let [w, z] = self.0;
-        (8. / (w * if z > 1. {
-            1. / (z + (z * z - 1.).sqrt())
-        } else {
-            z
-        }))
-        .min(10.)
-    }
-    /// Position and velocity toward one, from zero, in seconds.
-    pub fn sample(self, seconds: f64, velocity: f64) -> (f64, f64) {
-        self.advance(0., 1., velocity, seconds)
-    }
-
-    /// Advance a scalar toward a target, preserving velocity when the target changes.
-    /// Return the new position and velocity in units per second.
-    pub fn advance(self, position: f64, target: f64, velocity: f64, seconds: f64) -> (f64, f64) {
-        let displacement = position - target;
-        let [w, z] = self.0;
-        let t = seconds.max(0.);
-        let a = w * z;
-        let (c, s) = if z == 1. {
-            let e = (-a * t).exp();
-            (e, t * e)
-        } else if z < 1. {
-            let b = w * (1. - z * z).sqrt();
-            let e = (-a * t).exp();
-            (e * (b * t).cos(), e * (b * t).sin() / b)
-        } else {
-            let b = w * (z * z - 1.).sqrt();
-            let p = ((-a + b) * t).exp();
-            let q = ((-a - b) * t).exp();
-            ((p + q) * 0.5, (p - q) / (2. * b))
-        };
-        (
-            target + displacement * c + (velocity + a * displacement) * s,
-            velocity * c - (w * w * displacement + a * velocity) * s,
-        )
-    }
-}
-impl Motion {
-    /// Finite ease-out transition in milliseconds.
-    pub const fn ease_out_ms(ms: u32) -> Self {
-        Self::new().duration_ms(ms)
-    }
-    /// Use the spring's settling time, capped at ten seconds.
-    pub fn spring(s: Spring) -> Self {
-        Self::ease_out_ms((s.seconds() * 1000.).ceil() as u32).easing(Easing::Spring(s))
-    }
-    /// Apply immediately.
-    pub const fn immediate() -> Self {
-        Self::ease_out_ms(0)
-    }
-    /// Set a duration, saturating at the supported millisecond range.
-    pub fn duration(self, time: std::time::Duration) -> Self {
-        self.duration_ms(time.as_millis().min(u128::from(u32::MAX)) as u32)
-    }
-}
-
 /// Independently timed retained properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionProperty {
@@ -225,35 +35,9 @@ pub enum MotionProperty {
     Shadow,
 }
 
-/// Terminal outcome of one mounted clip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AnimationOutcome {
-    /// Playback reached its endpoint or was finished explicitly.
-    Finished,
-    /// Playback was cancelled explicitly.
-    Cancelled,
-}
-
 /// The mounted clip at a stable, fully scoped node path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnimationId(pub crate::NodeId);
-
-/// Playback operations applied in declaration order on the next accepted frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AnimationCommand {
-    /// Freeze the displayed sample.
-    Pause,
-    /// Continue from the frozen position.
-    Resume,
-    /// Move to an absolute playback position, including the initial delay.
-    Seek(Duration),
-    /// Start a fresh playback.
-    Replay,
-    /// Restore the declared state.
-    Cancel,
-    /// Show the final sample of a finite clip.
-    Finish,
-}
 
 /// Sparse animation declarations shared by resolved snapshots.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -763,36 +547,6 @@ fn groups_hold_finished_channels_until_replaced() {
         .unwrap();
     assert_eq!(layer.transform, crate::Affine2::translation(50, 0));
 }
-/// Exponentially damped free motion, expressed in seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "f64")]
-pub struct Decay(f64);
-impl TryFrom<f64> for Decay {
-    type Error = EngineError;
-    fn try_from(value: f64) -> Result<Self, EngineError> {
-        Self::new(value)
-    }
-}
-impl Eq for Decay {}
-impl Decay {
-    /// # Errors
-    /// Rejects nonpositive or non-finite friction.
-    pub fn new(friction: f64) -> Result<Self, EngineError> {
-        if !friction.is_finite() || friction <= 0. {
-            return Err(EngineError::Field("decay friction".into()));
-        }
-        Ok(Self(friction))
-    }
-    /// Return displacement and current velocity.
-    pub fn sample(self, velocity: f64, elapsed: Duration) -> (f64, f64) {
-        let exponent = -self.0 * elapsed.as_secs_f64();
-        (
-            -velocity * (exponent.exp_m1() / self.0),
-            velocity * exponent.exp(),
-        )
-    }
-}
-
 /// How a managed viewport follows scroll input.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScrollBehavior {
@@ -804,111 +558,6 @@ pub enum ScrollBehavior {
     /// Exponentially approach the accumulated target.
     Inertia(Decay),
 }
-impl Decay {
-    /// Fraction of the initial travel remaining at this time.
-    pub fn remaining(self, elapsed: Duration) -> f64 {
-        (-self.0 * elapsed.as_secs_f64()).exp()
-    }
-}
-
-/// Number of cycles in a [`Timeline`].
-#[derive(Clone, Copy, Debug, Default)]
-pub enum Repeat {
-    /// Run one cycle.
-    #[default]
-    Once,
-    /// Run a nonzero, finite number of cycles.
-    Times(std::num::NonZeroU32),
-    /// Repeat without a cycle limit.
-    Forever,
-}
-
-/// Timing and direction shared by one or more animation tracks.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Timeline {
-    /// Length of one cycle.
-    pub duration: Duration,
-    /// Initial wait before the first cycle begins.
-    pub delay: Duration,
-    /// Curve applied to each cycle's progress.
-    pub easing: Easing,
-    /// Number of cycles to play.
-    pub repeat: Repeat,
-    /// Reverse direction on every second cycle.
-    pub alternate: bool,
-}
-
-impl Timeline {
-    /// Return total time including delay, or `None` for an unbounded or overflowing duration.
-    pub fn length(self) -> Option<Duration> {
-        let cycles = match self.repeat {
-            Repeat::Once => 1,
-            Repeat::Times(count) => count.get(),
-            Repeat::Forever if self.duration.is_zero() => 0,
-            Repeat::Forever => return None,
-        };
-        self.duration.checked_mul(cycles)?.checked_add(self.delay)
-    }
-
-    /// Delay this timeline until the preceding timeline has completed.
-    ///
-    /// # Errors
-    ///
-    /// Rejects an infinite predecessor or an unrepresentable combined delay.
-    pub fn after(mut self, prior: Self) -> Result<Self, EngineError> {
-        self.delay = prior
-            .length()
-            .and_then(|end| end.checked_add(self.delay))
-            .ok_or_else(|| EngineError::Layout("sequence needs a finite predecessor".into()))?;
-        Ok(self)
-    }
-
-    /// Sample several timelines against the same clock and motion preference.
-    pub fn parallel<const COUNT: usize>(
-        tracks: [Self; COUNT],
-        elapsed: Duration,
-        reduced: bool,
-    ) -> [(f64, bool); COUNT] {
-        tracks.map(|track| track.sample(elapsed, reduced))
-    }
-    /// Return eased progress and whether playback is complete. Reduced motion jumps to the end.
-    pub fn sample(self, elapsed: Duration, reduced: bool) -> (f64, bool) {
-        let cycles = match self.repeat {
-            Repeat::Once => Some(1),
-            Repeat::Times(count) => Some(count.get()),
-            Repeat::Forever => None,
-        };
-        let end = if self.alternate && cycles.is_some_and(|count| count % 2 == 0) {
-            0.
-        } else {
-            1.
-        };
-        if reduced {
-            return (end, true);
-        }
-        let Some(time) = elapsed.checked_sub(self.delay) else {
-            return (0., false);
-        };
-        if self.duration.is_zero() {
-            return (end, true);
-        }
-        let duration = self.duration.as_nanos();
-        let cycle = time.as_nanos() / duration;
-        if cycles.is_some_and(|count| cycle >= u128::from(count)) {
-            return (end, true);
-        }
-        let phase = (time.as_nanos() % duration) as f64 / duration as f64;
-        (
-            self.easing.apply(if self.alternate && cycle % 2 == 1 {
-                1. - phase
-            } else {
-                phase
-            }),
-            false,
-        )
-    }
-}
-
 #[test]
 fn grouped_delays_and_discrete_frames_do_not_busy_tick() {
     let ms = Duration::from_millis;

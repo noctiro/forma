@@ -239,7 +239,7 @@ fn program_names_and_model_revisions_are_isolated() {
         .screen("first", |count| text(count.to_string()));
     let mut a = app.store();
     let b = app.store();
-    let _ = a.update(&app, 3);
+    let _ = a.update(&app, 3).unwrap();
     assert_eq!((*a.model(), a.revision()), (3, 1));
     assert_eq!((*b.model(), b.revision()), (0, 0));
     assert!(app.validate().is_ok());
@@ -328,10 +328,10 @@ fn both_hosts_reject_unmountable_commands_before_publishing() {
     use std::time::Duration;
     let app = Program::new(|| (), |_, _: ()| {})
         .screen("main", |_| text("Page"))
-        .world_panel("board", Profile::new(120, 50), |_| text("Score"));
+        .world("board", |_| world::panel(text("Score")));
     let timer: Effects<()> = Command::After(Duration::from_secs(1), ()).into();
     assert!(timer.validate(&app, &"main".into()).is_ok());
-    assert!(timer.validate(&app, &"board".into()).is_err());
+    assert!(timer.validate(&app, &"board".into()).is_ok());
     let open: Effects<()> = Command::OpenPage("board".into()).into();
     assert!(open.validate(&app, &"main".into()).is_err());
     for leave in [
@@ -539,16 +539,24 @@ fn controlled_rows_propose_anchors_and_are_not_moved_locally() {
 
 #[test]
 fn world_options_reject_unsupported_control_paths_and_navigation() {
-    let profile = Profile::new(240, 140);
     let p = Program::new(|| (), |_, _: ()| {})
-        .world_panel("notice", WorldPanelOptions::read_only(profile), |_| {
-            button("Press").on_press(())
+        .world("notice", |_| {
+            world::panel_with(
+                button("Press").on_press(()),
+                world::PanelOptions::new().facing(world::Facing::Camera),
+            )
         })
-        .world_panel("public", profile, |_| text("Hello"));
+        .world("public", |_| world::panel(text("Hello")));
+    let viewer = Viewer {
+        player: PlayerId(1),
+        connection: ConnectionId(1),
+    };
     assert!(
         p.surface("notice")
             .unwrap()
-            .resolve(&(), p.appearance(), &Session::default())
+            .world_view(&())
+            .unwrap()
+            .resolve(p.appearance(), &[viewer])
             .is_err()
     );
     for command in [
@@ -656,18 +664,10 @@ fn ranges_use_the_entire_document_and_survive_reorder() {
 }
 
 #[test]
-fn personal_world_requires_a_private_or_read_only_presentation() {
-    let shared = Program::new(|| (), |_, ()| {}).world_panel_for_viewer(
-        "board",
-        WorldPanelOptions::interactive(Profile::new(200, 90), ScrollScope::Shared),
-        |_, _| text("private"),
-    );
-    assert!(shared.validate().is_err());
-    let app = Program::new(|| (), |_, ()| {}).world_panel_for_viewer(
-        "board",
-        WorldPanelOptions::read_only(Profile::new(200, 90)),
-        |_, _| text("private"),
-    );
+fn personal_world_requires_observer_context() {
+    let app = Program::new(|| (), |_, ()| {}).world("board", |_| {
+        world::for_viewer(|_| world::panel(text("private")))
+    });
     app.validate().unwrap();
     let surface = app.surface("board").unwrap();
     assert!(
@@ -733,7 +733,7 @@ fn only_pages_are_navigation_destinations() {
     let app = Program::new(|| (), |_, _: ()| ())
         .screen("home", |_| text("Home"))
         .hud("score", HudPlacement::default(), |_| text("Score"))
-        .world_panel("board", Profile::new(160, 80), |_| text("Board"))
+        .world("board", |_| world::panel(text("Board")))
         .native_dialog("details", NativeDialogMode::Snapshot, |_| text("Details"))
         .native_dialog(
             "live",

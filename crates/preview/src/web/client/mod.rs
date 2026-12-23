@@ -9,6 +9,7 @@ mod inspector;
 mod post;
 mod runtime;
 mod workbench;
+mod world;
 
 use self::{
     backend::Backend,

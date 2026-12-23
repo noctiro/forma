@@ -2,8 +2,8 @@
 use forma_assets::{Atlas, Mask};
 use forma_model::{DENSITY, ImageFit, Node, Paint, Profile, Rect, Role};
 use forma_preview::{PreviewBundle, RasterOptions, Rasterizer, WorldHover};
+use forma_projection::TextCatalog;
 use forma_render::{Engine, WorldPanelFrame};
-use forma_scene::TextCatalog;
 
 fn sample_world() -> Result<(Atlas, WorldPanelFrame<()>), forma_model::EngineError> {
     let mut atlas = Atlas::default();
@@ -158,10 +158,17 @@ fn dev_server_serves_the_workbench_module_over_tcp() {
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
-    let preview =
-        Workbench::new("Server Test").world_panel("board", "Board", Profile::new(120, 80), |_| {
-            Node::new("tile").size(60, 24).bg_rgb(0x203040)
-        });
+    let preview = Workbench::new("Server Test").world(
+        "board",
+        "Board",
+        |_| {
+            forma_runtime::world::panel_with(
+                forma_model::View::from_node(Node::new("tile").size(60, 24).bg_rgb(0x203040)),
+                forma_runtime::world::PanelOptions::new().resolution([120, 80]),
+            )
+        },
+        |_, (): ()| Ok(()),
+    );
     let session = preview.into_session().expect("session");
     let server = spawn(session, ServerConfig { port: 0 }).expect("spawn");
     let addr = server.addr();
@@ -264,18 +271,22 @@ fn workbench_routes_actions_across_surfaces_and_tracks_motion() {
                 }
             },
         )
-        .interactive_world_panel(
+        .world(
             "board",
             "Board",
-            Profile::new(120, 80),
             |_| {
-                Node::stack("root").size(120, 80).child(
-                    Node::new("open-counter")
-                        .at(10, 10)
-                        .size(40, 20)
-                        .role(Role::Button)
-                        .on_click(())
-                        .bg_rgb(0x334455),
+                forma_runtime::world::panel_with(
+                    forma_model::View::from_node(
+                        Node::stack("root").size(120, 80).child(
+                            Node::new("open-counter")
+                                .at(10, 10)
+                                .size(40, 20)
+                                .role(Role::Button)
+                                .on_click(())
+                                .bg_rgb(0x334455),
+                        ),
+                    ),
+                    forma_runtime::world::PanelOptions::new().resolution([120, 80]),
                 )
             },
             |ctx, ()| {
@@ -354,7 +365,9 @@ fn workbench_routes_actions_across_surfaces_and_tracks_motion() {
         serde_json::from_str(&session.render().expect("render world")).expect("json");
     assert_eq!(world_snap["presentation"], "WorldPanel");
     let world_gen = world_snap["generation"].as_u64().expect("gen") as u32;
-    session.dispatch(world_gen, 0).expect("click world button");
+    session
+        .dispatch_panel_for_test(world_gen, 0, 0)
+        .expect("click world button");
     let jumped: serde_json::Value =
         serde_json::from_str(&session.render().expect("render jumped")).expect("json");
     assert_eq!(jumped["entry"], 0);
@@ -829,8 +842,8 @@ fn native_text_cjk_baked_assets_and_gradients_across_all_surfaces() {
         Background, Font, Gradient, GradientStop, NativeAsset, PlayerProfile, RichText, TextAlign,
         TextSpan, Typography,
     };
+    use forma_projection::{Constraint, Paragraph, PreparedLine, TextKey};
     use forma_render::{CanvasFrame, NativeDialogFrame, NativeDialogSpec, RunContent};
-    use forma_scene::{Constraint, Paragraph, PreparedLine, TextKey};
     use std::sync::Arc;
 
     let baked_typo = Typography {

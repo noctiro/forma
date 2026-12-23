@@ -21,6 +21,78 @@ use pumpkin_protocol::{
 use pumpkin_util::math::position::BlockPos;
 use std::sync::Arc;
 
+impl Runtime {
+    pub(crate) fn cancel_world_pickup(&self, event: &mut PacketReceivedEvent, packet: PacketId) {
+        if !matches!(
+            packet,
+            play::INTERACT | play::USE_ITEM | play::USE_ITEM_ON | play::PLAYER_ACTION
+        ) {
+            return;
+        }
+        let player = &event.player;
+        let Ok(user) = Connection::of(player) else {
+            return;
+        };
+        let Some(capture) = crate::lock(&self.captures).get(&user).cloned() else {
+            return;
+        };
+        let Some(inbox) = capture.inbox.upgrade() else {
+            return;
+        };
+        if self.pages.with_frame(user, |_| Ok(())).is_ok()
+            || !self.packs.ready(user)
+            || !self.compositor.visible(user, crate::DuringScreen::Hide)
+            || !player.has_client_loaded()
+            || player.living_entity.is_dead_or_dying()
+        {
+            return;
+        }
+        let mut bytes = &event.payload[..];
+        let version = &CURRENT_MC_VERSION;
+        let ack = match packet {
+            play::USE_ITEM => {
+                let Ok(action) = SUseItem::read(&mut bytes, version) else {
+                    return;
+                };
+                Some((action.sequence.0, None))
+            }
+            play::USE_ITEM_ON => {
+                let Ok(action) = SUseItemOn::read(&mut bytes, version) else {
+                    return;
+                };
+                Some((action.sequence.0, Some(action.position)))
+            }
+            play::PLAYER_ACTION => {
+                let Ok(action) = SPlayerAction::read(&mut bytes, version) else {
+                    return;
+                };
+                if !matches!(Status::try_from(action.status.0), Ok(Status::SwapItem)) {
+                    return;
+                }
+                Some((action.sequence.0, None))
+            }
+            play::INTERACT => {
+                if pumpkin_protocol::java::server::play::SInteract::read(&mut bytes, version)
+                    .is_err()
+                {
+                    return;
+                }
+                None
+            }
+            _ => return,
+        };
+        if !bytes.is_empty() {
+            return;
+        }
+        event.cancelled = true;
+        if let Some((seq, block)) = ack {
+            acknowledge(player, seq, block);
+            sync_hand(player);
+        }
+        inbox.push(crate::schedule::Event::CancelPickup(user, capture));
+    }
+}
+
 enum Effect<Action> {
     None,
     Exit,

@@ -5,11 +5,254 @@ use crate::{PreviewApp, PreviewState, PreviewSurface, snapshot};
 use forma_model::{FormValues, Input, MouseButton, Shortcut};
 use forma_runtime::input::{self, KeyRoute};
 
+enum RayResult {
+    Staged,
+    Published(Option<String>),
+}
+
 impl<A: PreviewApp> PreviewSession<A> {
     fn accepts_input(&self, generation: u32) -> bool {
         self.publication == super::Publication::Ready
             && self.pending.is_none()
             && u64::from(generation) == self.revision.interaction
+    }
+
+    /// Route a camera ray through the published spatial and panel hit maps.
+    /// # Errors
+    /// Rejects stale generations, invalid directions and rejected application messages.
+    pub fn world_ray(
+        &mut self,
+        generation: u32,
+        origin: [f64; 3],
+        direction: [f64; 3],
+    ) -> Result<(), String> {
+        self.route_ray(
+            generation,
+            origin,
+            direction,
+            crate::protocol::RayGesture::Press,
+        )
+        .map(drop)
+    }
+
+    /// Route a gesture and publish any resulting changes.
+    /// # Errors
+    /// Reports invalid rays, stale activations and application failures.
+    pub fn world_gesture(
+        &mut self,
+        generation: u32,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        gesture: crate::protocol::RayGesture,
+    ) -> Result<Option<String>, String> {
+        match self.route_ray(generation, origin, direction, gesture)? {
+            RayResult::Published(frame) => Ok(frame),
+            RayResult::Staged => self.render().map(Some),
+        }
+    }
+
+    // A scroll may have already published its damage. Do not render it twice.
+    fn route_ray(
+        &mut self,
+        generation: u32,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        gesture: crate::protocol::RayGesture,
+    ) -> Result<RayResult, String> {
+        use crate::protocol::RayGesture;
+        if !self.accepts_input(generation) {
+            if matches!(gesture, RayGesture::Hover | RayGesture::Leave) {
+                return Ok(RayResult::Published(None));
+            }
+            return Err("stale world input".into());
+        }
+        if matches!(gesture, RayGesture::Leave) {
+            return self
+                .set_world_hover(generation, None)
+                .map(RayResult::Published);
+        }
+        let ray = forma_runtime::world::Ray::new(origin, direction).map_err(|_| "invalid ray")?;
+        if matches!(gesture, RayGesture::Inspect) {
+            // Probe the exact generation the user clicked, before any redraw.
+            let report = self
+                .active
+                .local
+                .world_inspection(ray)
+                .ok_or("world unavailable")?;
+            let mut json = self.render()?;
+            if json.pop() != Some('}') {
+                return Err("invalid snapshot encoding".into());
+            }
+            json.push_str(r#","worldInspection":"#);
+            json.push_str(&serde_json::to_string(&report).map_err(|e| e.to_string())?);
+            json.push('}');
+            return Ok(RayResult::Published(Some(json)));
+        }
+        match self.active.local.world_target(ray) {
+            Some(crate::WorldTarget::Action(Some(action), _))
+                if matches!(gesture, RayGesture::Press | RayGesture::ShiftPress) =>
+            {
+                self.stage_input(action, Input::Confirm, Change::Refresh)?;
+            }
+            Some(crate::WorldTarget::Action(_, Some(action)))
+                if matches!(gesture, RayGesture::Secondary { .. }) =>
+            {
+                self.stage_input(action, Input::Confirm, Change::Refresh)?;
+            }
+            Some(crate::WorldTarget::Captured { place, cancel }) => {
+                let action = match gesture {
+                    RayGesture::Hover => return Ok(RayResult::Staged),
+                    RayGesture::Secondary { .. } => Some(cancel),
+                    RayGesture::Leave | RayGesture::Scroll(_) | RayGesture::Inspect => None,
+                    RayGesture::Press | RayGesture::ShiftPress => place,
+                };
+                let Some(action) = action else {
+                    return Ok(RayResult::Published(None));
+                };
+                self.stage_input(action, Input::Confirm, Change::Refresh)?;
+            }
+            Some(crate::WorldTarget::Panel(index, [x, y], fallback, secondary)) => {
+                let frame = self.active.frame.as_deref_mut().ok_or("missing frame")?;
+                let PreviewSurface::World(world) = &mut frame.surface else {
+                    return Err("missing world".into());
+                };
+                if index >= world.panels.len() {
+                    return Err("missing panel".into());
+                }
+                let clear_feedback = world.selected != index
+                    && (self.world_hover.is_some() || self.pressed.is_some());
+                if world.selected != index {
+                    if let Some(old) = world.active_mut()
+                        && let Some(reset) = old
+                            .with_interaction(self.bundle.index(), self.visual_time, None, None)
+                            .map_err(|e| e.to_string())?
+                    {
+                        *old = reset;
+                    }
+                    world.selected = index;
+                    self.active.local.select_panel(index);
+                    self.pressed = None;
+                    self.world_hover = None;
+                    frame.world_hover = None;
+                }
+                match gesture {
+                    RayGesture::Hover => {
+                        use crate::WorldHover;
+                        use forma_render::PointerTarget;
+                        let Some(panel) = frame.surface.panel() else {
+                            return Ok(RayResult::Published(None));
+                        };
+                        let target = match panel.pointer_at(f64::from(x) + 0.5, f64::from(y) + 0.5)
+                        {
+                            PointerTarget::Control(hit) => Some(WorldHover::Control(hit.id.0)),
+                            PointerTarget::Hint(hint) => panel
+                                .cursor_regions()
+                                .iter()
+                                .position(|r| std::ptr::eq(r, hint))
+                                .map(WorldHover::Hint),
+                            PointerTarget::Background => None,
+                        };
+                        if clear_feedback && target.is_none() {
+                            let next = panel.clone();
+                            return self
+                                .publish_world(next, None, None, false)
+                                .map(|json| RayResult::Published(Some(json)));
+                        }
+                        return self
+                            .set_world_hover(generation, target)
+                            .map(RayResult::Published);
+                    }
+                    RayGesture::Leave | RayGesture::Inspect => {
+                        return Ok(RayResult::Published(None));
+                    }
+                    RayGesture::Scroll(delta) => {
+                        let result = self.route_scroll(generation, [x, y], delta)?;
+                        if clear_feedback && result.is_none() {
+                            return Ok(RayResult::Staged);
+                        }
+                        return Ok(RayResult::Published(result));
+                    }
+                    RayGesture::Secondary { shift } => {
+                        if let Some(action) = secondary
+                            && frame.surface.panel().is_some_and(|panel| {
+                                matches!(
+                                    panel.pointer_at(f64::from(x) + 0.5, f64::from(y) + 0.5),
+                                    forma_render::PointerTarget::Background
+                                )
+                            })
+                        {
+                            self.stage_input(action, Input::Confirm, Change::Refresh)?;
+                        } else {
+                            self.route_secondary_press(generation, [x, y], shift)?;
+                        }
+                    }
+                    RayGesture::Press | RayGesture::ShiftPress => {
+                        let surface = self.active.surface().ok_or("missing panel")?;
+                        if let Some(hit) = surface.pick_pixel(x, y, MouseButton::Primary) {
+                            self.route_press(
+                                generation,
+                                hit.target.id.0,
+                                [x, y],
+                                matches!(gesture, RayGesture::ShiftPress),
+                            )?;
+                        } else if let (Some(action), Some(frame)) = (fallback, surface.panel())
+                            && matches!(
+                                frame.pointer_at(f64::from(x) + 0.5, f64::from(y) + 0.5),
+                                forma_render::PointerTarget::Background
+                            )
+                        {
+                            self.stage_input(action, Input::Confirm, Change::Refresh)?;
+                        }
+                    }
+                }
+            }
+            _ if matches!(gesture, RayGesture::Hover) => {
+                return self
+                    .set_world_hover(generation, None)
+                    .map(RayResult::Published);
+            }
+            _ => return Ok(RayResult::Published(None)),
+        }
+        Ok(RayResult::Staged)
+    }
+
+    /// Exercise a published panel binding in a test without a camera or occlusion.
+    /// # Errors
+    /// Rejects stale frames, missing panels, captures and unavailable controls.
+    pub fn dispatch_panel_for_test(
+        &mut self,
+        generation: u32,
+        panel: usize,
+        index: usize,
+    ) -> Result<(), String> {
+        if !self.accepts_input(generation) {
+            return Err("stale frame".into());
+        }
+        let frame = self.active.frame.as_deref().ok_or("missing frame")?;
+        let PreviewSurface::World(world) = &frame.surface else {
+            return Err("expected world".into());
+        };
+        if self
+            .active
+            .local
+            .shared_world_scene()
+            .is_some_and(|w| w.objects.iter().any(|o| o.captured))
+        {
+            return Err("active capture".into());
+        }
+        let action = world
+            .panels
+            .get(panel)
+            .ok_or("missing panel")?
+            .1
+            .action_for(index, MouseButton::Primary)
+            .ok_or("invalid action")?
+            .clone();
+        self.stage_input(action, Input::Confirm, Change::Refresh)
+    }
+
+    pub(crate) fn is_world(&self) -> bool {
+        matches!(self.active.surface(), Some(PreviewSurface::World(_)))
     }
 
     /// Confirm a primary action by its published generation and target index.
@@ -20,6 +263,9 @@ impl<A: PreviewApp> PreviewSession<A> {
     pub fn dispatch(&mut self, generation: u32, index: usize) -> Result<(), String> {
         if !self.accepts_input(generation) {
             return Err("stale frame".into());
+        }
+        if self.is_world() {
+            return Err("world input requires a ray".into());
         }
         if matches!(self.active.surface(),Some(PreviewSurface::NativeDialog(frame)) if frame.exit().is_some_and(|exit|exit.0==index))
         {
@@ -40,6 +286,19 @@ impl<A: PreviewApp> PreviewSession<A> {
     ///
     /// Rejects stale frames, misses, and actions rejected by the application.
     pub fn press(
+        &mut self,
+        generation: u32,
+        index: usize,
+        point: [i32; 2],
+        shift: bool,
+    ) -> Result<(), String> {
+        if self.is_world() {
+            return Err("world input requires a ray".into());
+        }
+        self.route_press(generation, index, point, shift)
+    }
+
+    fn route_press(
         &mut self,
         generation: u32,
         index: usize,
@@ -176,7 +435,7 @@ impl<A: PreviewApp> PreviewSession<A> {
         if !self.accepts_input(generation) || self.pressed == pressed {
             return Ok(None);
         }
-        let valid = |hit: &forma_scene::Hit| hit.is_actionable();
+        let valid = |hit: &forma_projection::Hit| hit.is_actionable();
         match self.active.surface() {
             Some(PreviewSurface::Screen(frame)) => {
                 if pressed.is_some_and(|id| !frame.target(id).is_some_and(valid)) {
@@ -189,25 +448,11 @@ impl<A: PreviewApp> PreviewSession<A> {
                 }
                 result
             }
-            Some(PreviewSurface::WorldPanel(frame)) => {
-                if pressed.is_some_and(|id| !frame.target(id).is_some_and(valid)) {
-                    return Ok(None);
-                }
-                let hover = self.world_hover.and_then(crate::WorldHover::control);
-                let Some(next) = frame
-                    .with_interaction(self.bundle.index(), self.visual_time, hover, pressed)
-                    .map_err(|e| e.to_string())?
-                else {
-                    return Ok(None);
-                };
-                self.publish_world(next, self.world_hover, pressed, false)
-                    .map(Some)
-            }
             _ => Ok(None),
         }
     }
 
-    /// Scroll a screen or world panel in logical pixels. Returns no update at a boundary.
+    /// Scroll a screen in logical pixels. Returns no update at a boundary.
     ///
     /// # Errors
     ///
@@ -218,10 +463,22 @@ impl<A: PreviewApp> PreviewSession<A> {
         point: [i32; 2],
         scroll: [i32; 2],
     ) -> Result<Option<String>, String> {
+        if self.is_world() {
+            return Err("world input requires a ray".into());
+        }
+        self.route_scroll(generation, point, scroll)
+    }
+
+    fn route_scroll(
+        &mut self,
+        generation: u32,
+        point: [i32; 2],
+        scroll: [i32; 2],
+    ) -> Result<Option<String>, String> {
         if scroll == [0, 0] || !self.accepts_input(generation) {
             return Ok(None);
         }
-        if let Some(PreviewSurface::WorldPanel(current)) = self.active.surface() {
+        if let Some(current) = self.active.surface().and_then(PreviewSurface::panel) {
             let index = self.bundle.index();
             let update = current
                 .scrolled_at(
@@ -237,9 +494,11 @@ impl<A: PreviewApp> PreviewSession<A> {
                     update.frame.iter().flat_map(|frame| frame.scroll_regions()),
                 )?;
                 self.world_hover = None;
-                return self
-                    .render_frame(update.frame.map(PreviewSurface::WorldPanel), None)
-                    .map(Some);
+                let proposal = update
+                    .frame
+                    .map(|panel| self.replace_panel(panel))
+                    .transpose()?;
+                return self.render_frame(proposal, None).map(Some);
             }
             let Some(mut frame) = update.frame else {
                 return Ok(None);
@@ -284,7 +543,7 @@ impl<A: PreviewApp> PreviewSession<A> {
     fn stage_scroll<'a>(
         &mut self,
         actions: Vec<(A::Action, forma_model::ScrollInput)>,
-        regions: impl Iterator<Item = (forma_model::Rect, &'a forma_scene::ScrollRegion)>,
+        regions: impl Iterator<Item = (forma_model::Rect, &'a forma_projection::ScrollRegion)>,
     ) -> Result<(), String> {
         self.update(Change::Refresh, |next, ctx| {
             if let Some(session) = next.session_mut() {
@@ -394,13 +653,25 @@ impl<A: PreviewApp> PreviewSession<A> {
         Ok(Some(json))
     }
 
-    /// Dispatch a secondary press on a screen or world panel.
+    /// Dispatch a secondary press on a screen.
     /// Returns `false` for a stale frame or a point without a secondary action.
     ///
     /// # Errors
     ///
     /// Returns the application error if the action is rejected.
     pub fn secondary_press(
+        &mut self,
+        generation: u32,
+        point: [i32; 2],
+        shift: bool,
+    ) -> Result<bool, String> {
+        if self.is_world() {
+            return Err("world input requires a ray".into());
+        }
+        self.route_secondary_press(generation, point, shift)
+    }
+
+    fn route_secondary_press(
         &mut self,
         generation: u32,
         [left, top]: [i32; 2],
@@ -457,7 +728,9 @@ impl<A: PreviewApp> PreviewSession<A> {
             return Err("expected a screen".into());
         };
         if !self.accepts_input(generation)
-            || !frame.target(id).is_some_and(forma_scene::Hit::focusable)
+            || !frame
+                .target(id)
+                .is_some_and(forma_projection::Hit::focusable)
         {
             return Err("stale focus".into());
         }
@@ -508,7 +781,7 @@ impl<A: PreviewApp> PreviewSession<A> {
     /// # Errors
     ///
     /// Rejects stale generations and unknown world target indices.
-    pub fn set_world_hover(
+    pub(super) fn set_world_hover(
         &mut self,
         generation: u32,
         target: Option<crate::WorldHover>,
@@ -516,7 +789,7 @@ impl<A: PreviewApp> PreviewSession<A> {
         if !self.accepts_input(generation) {
             return Err("stale frame".into());
         }
-        let Some(PreviewSurface::WorldPanel(frame)) = self.active.surface() else {
+        let Some(frame) = self.active.surface().and_then(PreviewSurface::panel) else {
             return Ok(None);
         };
         if target.is_some_and(|idx| idx.resolve(frame).is_none()) {
@@ -538,6 +811,15 @@ impl<A: PreviewApp> PreviewSession<A> {
             .map(Some)
     }
 
+    fn replace_panel(
+        &self,
+        panel: forma_render::WorldPanelFrame<A::Action>,
+    ) -> Result<PreviewSurface<A::Action>, String> {
+        let mut surface = self.active.surface().ok_or("missing world")?.clone();
+        *surface.panel_mut().ok_or("missing panel")? = panel;
+        Ok(surface)
+    }
+
     fn publish_world(
         &mut self,
         frame: forma_render::WorldPanelFrame<A::Action>,
@@ -550,7 +832,7 @@ impl<A: PreviewApp> PreviewSession<A> {
             revision.bump_interaction().map_err(|e| e.to_string())?;
         }
         revision.bump_visual().map_err(|e| e.to_string())?;
-        let surface = PreviewSurface::WorldPanel(frame);
+        let surface = self.replace_panel(frame)?;
         let timing = self.timing();
         let encoded = self.encoder.encode::<A>(
             &self.active.local,

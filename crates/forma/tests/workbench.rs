@@ -809,6 +809,30 @@ fn one_wheel_event_moves_a_virtual_list_and_its_retained_parent() {
     assert!(node(&frame, "page/outer/rows/4").is_some());
 }
 
+// Project a pixel center on the one-unit 200x100 panel used by the wheel tests.
+fn wheel(
+    session: &mut PreviewSession<Workbench>,
+    world: bool,
+    generation: u32,
+    [x, y]: [i32; 2],
+    delta: [i32; 2],
+) -> Result<Option<String>, String> {
+    if !world {
+        return session.scroll(generation, [x, y], delta);
+    }
+    let eye = [
+        (f64::from(x) + 0.5) / 200. - 0.5,
+        0.25 - (f64::from(y) + 0.5) / 200.,
+        2.,
+    ];
+    session.world_gesture(
+        generation,
+        eye,
+        [0., 0., -1.],
+        forma::preview::RayGesture::Scroll(delta),
+    )
+}
+
 #[test]
 fn mixed_wheel_keeps_the_retained_parents_new_destination_after_rebuilding_rows() {
     for (world, behavior) in [
@@ -834,11 +858,12 @@ fn mixed_wheel_keeps_the_retained_parents_new_destination_after_rebuilding_rows(
             .key("page")
         }
         let app = if world {
-            app.world_panel(
-                "panel",
-                WorldPanelOptions::interactive(Profile::new(200, 100), ScrollScope::PerViewer),
-                move |rows| view(rows, behavior),
-            )
+            app.world("panel", move |rows| {
+                world::panel_with(
+                    view(rows, behavior),
+                    world::PanelOptions::new().resolution([200, 100]),
+                )
+            })
         } else {
             app.screen("page", move |rows| view(rows, behavior))
         };
@@ -848,23 +873,40 @@ fn mixed_wheel_keeps_the_retained_parents_new_destination_after_rebuilding_rows(
             .unwrap();
         let first = render(&mut s).unwrap();
         let in_flight: Value = serde_json::from_str(
-            &s.scroll(generation(&first).unwrap(), [5, 70], [0, 10])
+            &wheel(&mut s, world, generation(&first).unwrap(), [5, 70], [0, 10])
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        s.scroll(generation(&in_flight).unwrap(), [5, 5], [0, 55])
-            .unwrap()
-            .unwrap();
+        wheel(
+            &mut s,
+            world,
+            generation(&in_flight).unwrap(),
+            [5, 5],
+            [0, 55],
+        )
+        .unwrap()
+        .unwrap();
+        let outer = if world {
+            s.session()
+                .unwrap()
+                .viewports()
+                .keys()
+                .find_map(|id| id.as_str().strip_suffix("/page/outer/rows"))
+                .map(|prefix| NodeId::from_path(prefix).child("page").child("outer"))
+                .unwrap()
+        } else {
+            NodeId::new("page").child("outer")
+        };
         let offset = |s: &PreviewSession<Workbench>| {
             s.session()
                 .unwrap()
                 .viewports()
-                .get("page/outer")
+                .get(&outer)
                 .map_or(0, |p| p.offset[1])
         };
         assert_eq!(
-            s.session().unwrap().viewports()["page/outer/rows"].offset[1],
+            s.session().unwrap().viewports()[&outer.child("rows")].offset[1],
             40
         );
         assert_eq!(offset(&s), 0);
@@ -1247,20 +1289,19 @@ fn scrollbar_and_paging_move_a_text_only_document() {
 
 #[test]
 fn world_scroll_scope_survives_player_switch_and_reconnect() {
-    for scope in [ScrollScope::Shared, ScrollScope::PerViewer] {
+    {
         let program = Program::new(
             || VirtualList::new((0..20).map(|i| (i, 20))).unwrap(),
             |_, _: ()| {},
         )
-        .world_panel(
-            "panel",
-            WorldPanelOptions::interactive(Profile::new(200, 100), scope),
-            |rows| {
+        .world("panel", |rows| {
+            world::panel_with(
                 virtual_list(rows, |_| text("row"))
                     .key("list")
-                    .size(100, 60)
-            },
-        );
+                    .size(100, 60),
+                world::PanelOptions::new().resolution([200, 100]),
+            )
+        });
         let mut s = Workbench::program("Panel", program)
             .unwrap()
             .on_tick(std::time::Duration::from_millis(16), |_| {})
@@ -1271,43 +1312,46 @@ fn world_scroll_scope_survives_player_switch_and_reconnect() {
         let generation_before_scroll = generation(&initial).unwrap();
         assert_eq!(initial["frame"]["scrollRegions"][0]["down"], true);
         assert!(
-            s.scroll(generation_before_scroll, [5, 5], [0, -24])
+            wheel(&mut s, true, generation_before_scroll, [5, 5], [0, -24])
                 .unwrap()
                 .is_none()
         );
-        let moved = s
-            .scroll(generation_before_scroll, [5, 5], [0, 120])
+        let moved = wheel(&mut s, true, generation_before_scroll, [5, 5], [0, 120])
             .unwrap()
             .unwrap();
         let moved: Value = serde_json::from_str(&moved).unwrap();
-        assert!(node(&moved, "list/6").is_some());
-        assert!(node(&moved, "list/0").is_none());
-        assert!(
-            s.scroll(generation_before_scroll, [5, 5], [0, 120])
-                .unwrap()
-                .is_none()
-        );
+        let list = s
+            .session()
+            .unwrap()
+            .viewports()
+            .keys()
+            .find(|id| id.as_str().ends_with("/list"))
+            .unwrap()
+            .clone();
+        assert!(node(&moved, list.child(6).as_str()).is_some());
+        assert!(node(&moved, list.child(0).as_str()).is_none());
+        assert!(wheel(&mut s, true, generation_before_scroll, [5, 5], [0, 120]).is_err());
         s.advance(16).unwrap();
         assert_eq!(generation(&render(&mut s).unwrap()), generation(&moved));
         let offset =
-            |s: &PreviewSession<Workbench>| s.session().unwrap().viewports()["list"].offset[1];
+            |s: &PreviewSession<Workbench>| s.session().unwrap().viewports()[&list].offset[1];
         assert_eq!(offset(&s), 120);
         s.switch_player(1).unwrap();
         render(&mut s).unwrap();
-        let expected = if scope == ScrollScope::Shared { 120 } else { 0 };
+        let expected = 0;
         assert_eq!(offset(&s), expected);
         s.switch_player(0).unwrap();
         render(&mut s).unwrap();
         assert_eq!(offset(&s), 120);
         // A shared wake must leave the latest active scroll position intact.
         let current = render(&mut s).unwrap();
-        s.scroll(generation(&current).unwrap(), [5, 5], [0, 60])
+        wheel(&mut s, true, generation(&current).unwrap(), [5, 5], [0, 60])
             .unwrap()
             .unwrap();
         s.advance(16).unwrap();
         render(&mut s).unwrap();
         assert_eq!(offset(&s), 180);
-        let expected = if scope == ScrollScope::Shared { 180 } else { 0 };
+        let expected = 0;
         s.disconnect(0).unwrap();
         render(&mut s).unwrap();
         s.switch_player(0).unwrap();

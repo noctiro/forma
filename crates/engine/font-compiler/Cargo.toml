@@ -15,6 +15,6 @@ workspace = true
 serde_json.workspace = true
 serde.workspace = true
 forma-model.workspace = true
-forma-scene.workspace = true
+forma-projection.workspace = true
 forma-assets.workspace = true
 forma-vector.workspace = true

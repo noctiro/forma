@@ -77,7 +77,7 @@ impl Forma {
             package,
             inbox: Arc::default(),
             mounts: Default::default(),
-            pending_viewers: Default::default(),
+            scenes: Default::default(),
             frames: Default::default(),
             start: Instant::now(),
             stopped: AtomicBool::new(false),

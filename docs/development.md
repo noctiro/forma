@@ -13,6 +13,8 @@ Start at the [public API](../crates/forma/src/lib.rs) or a working [example](../
 | Stage | Where to start |
 | --- | --- |
 | Define a program | [Program and surfaces](../crates/engine/runtime/src/lib.rs), [store](../crates/engine/runtime/src/store.rs), [effects](../crates/engine/runtime/src/effects.rs), [mounted state](../crates/engine/runtime/src/session.rs), [input routing](../crates/engine/runtime/src/input.rs), [navigation](../crates/engine/runtime/src/navigation.rs) |
+| Place a world hierarchy | [Declarations](../crates/engine/runtime/src/world.rs), [observer batches](../crates/engine/runtime/src/world/mount.rs), [spatial storage](../crates/engine/spatial/src/tree.rs), [ray tests](../crates/engine/spatial/src/picking.rs), [pickup and placement](../crates/engine/runtime/src/world/interaction.rs) |
+| Display a model | [Native entities](../crates/pumpkin/src/world/display/models.rs), [GLB importer](../crates/engine/assets/src/models/glb.rs), [WebGL stage](../crates/preview/src/web/client/world.rs) |
 | Declare a component | [View resolution](../crates/engine/model/src/view/mod.rs), [tree and binding table](../crates/engine/model/src/view/resolved.rs), [modifiers](../crates/engine/model/src/view/properties.rs), [input and keys](../crates/engine/model/src/view/input.rs), [virtual lists](../crates/engine/model/src/virtual_list/mod.rs) |
 | Assemble a themed control | [Components](../crates/widgets/src/lib.rs), [controls](../crates/widgets/src/controls.rs), [collections](../crates/widgets/src/collections.rs), [selections](../crates/widgets/src/selection.rs), [lazy rows](../crates/widgets/src/virtual_list.rs) |
 | Customize resolved drawing | [Nodes and variants](../crates/engine/model/src/node/mod.rs), [placement](../crates/engine/model/src/node/layout.rs), [appearance](../crates/engine/model/src/node/appearance.rs), [bindings](../crates/engine/model/src/node/interaction.rs) |
@@ -50,13 +52,15 @@ Keep reusable controls in `forma-widgets` as ordinary view builders. Put shared 
 | Layer | Responsibility | Dependencies within Forma |
 | --- | --- | --- |
 | [Localization](../crates/engine/i18n/) | Compile catalogs and resolve messages for a locale | [Catalog macros](../crates/engine/i18n-macros/) |
-| [Model](../crates/engine/model/) | Views, nodes, styles, geometry, input and drawing commands | Localization |
-| [Widgets](../crates/widgets/), [scene](../crates/engine/scene/) and [vector](../crates/engine/vector/) | Controls, projected data and vector geometry | Each uses only the model |
-| [Layout](../crates/engine/layout/) | Measure content and project nodes into a scene | Model and scene |
-| [Assets](../crates/engine/assets/) and [font compiler](../crates/engine/font-compiler/) | Build the glyph atlas, recipes and pack | Model, scene and vector support, with the compiler also using assets |
-| [Renderer](../crates/engine/render/) | Prepare frames and route input against their geometry | Layout, scene, model, assets, font compiler and vector |
+| [Motion](../crates/engine/motion/) | Interpolation, easing, springs, timelines and playback | Independent |
+| [Spatial](../crates/engine/spatial/) | Hierarchical transforms, placement, transitions and picking | Motion |
+| [Model](../crates/engine/model/) | Views, nodes, styles, geometry, input and drawing commands | Localization and motion |
+| [Widgets](../crates/widgets/), [projection](../crates/engine/projection/) and [vector](../crates/engine/vector/) | Controls, projected data and vector geometry | Each uses only the model |
+| [Layout](../crates/engine/layout/) | Measure content and project nodes into a scene | Model and projection |
+| [Assets](../crates/engine/assets/) and [font compiler](../crates/engine/font-compiler/) | Build the glyph atlas, recipes and pack | Model, projection and vector support, with the compiler also using assets |
+| [Renderer](../crates/engine/render/) | Prepare frames and route input against their geometry | Motion, layout, projection, model, assets, font compiler and vector |
 | [Post effects](../crates/engine/post/) | Declare image operations, validate GLSL and emit pack and preview resources | Model, plus assets for native builds |
-| [Runtime](../crates/engine/runtime/) | Register surfaces, select active effects and hold model and session state | Render, model, post effects and localization |
+| [Runtime](../crates/engine/runtime/) | Register surfaces, select active effects and hold model and session state | Spatial, render, model, post effects and localization |
 | [Preview](../crates/preview/) | Run programs, inspect frames and serve the workbench | Engine crates |
 | [Facade](../crates/forma/) | Application imports through `forma::prelude` and `forma::drawing` | Engine, widgets and optional preview |
 | [Tools](../crates/tools/) | CLI, validation, export and packaging | Engine, [native fonts](../crates/native-fonts/) and preview |
@@ -66,6 +70,7 @@ Keep reusable controls in `forma-widgets` as ordinary view builders. Put shared 
 
 - `forma-post/build` compiles glslang using the native C++ toolchain. Only native builders retain recipe factories. The game adapter selects resource IDs and the browser consumes compiled pass tables.
 
+- `forma-discovery` walks document windows and replays resolved samples against a glyph index. Its `build` feature also merges plugin resources into one atlas. Hosts implement `Scenario` for their snapshot and `pack::Source` for pack registration. Preview supplies observer, language and theme variants.
 - Only `forma-preview` depends on Leptos. Native preview tools use its server-side renderer to produce the document once. The WebAssembly module mounts the interactive components in the browser. The default engine, widgets and game adapter have no web dependency.
 - Cargo discovers each package under `examples/*`. Keep each example’s source, assets and tests in its own directory. Do not import files from another example or add a shared example module. Examples can use `forma`, `forma-tools` and `forma-pumpkin` independently. No workspace package depends on an example. Root builds select the crates under `crates/` by default. Use `-p` for one example or `--workspace` for all packages.
 - [`xtask`](../xtask/Cargo.toml) is a private workspace binary for maintainers. The [Cargo alias](../.cargo/config.toml) runs it on demand. It invokes the example CLIs without linking the examples into the tool. No library or example depends on it.
@@ -98,7 +103,7 @@ Keep 13 tab-separated fields per row in this order — space-separated locale ke
 
 ### Native fonts
 
-Native layout uses the checked-in [Java 26.4 advances](../crates/engine/scene/src/native-26.4.bin). Run `cargo xtask native-fonts vanilla <client.jar> <assets> --check` against a local Java 26.4 installation to verify the file. The assets directory must contain `indexes/36.json` and the corresponding objects. Omit `--check` to regenerate it. The two Unicode page directories share identical pages. Each entry stores the regular width and the choice of a half-pixel or whole-pixel bold increment. Missing characters use the client missing-glyph advance.
+Native layout uses the checked-in [Java 26.4 advances](../crates/engine/projection/src/native-26.4.bin). Run `cargo xtask native-fonts vanilla <client.jar> <assets> --check` against a local Java 26.4 installation to verify the file. The assets directory must contain `indexes/36.json` and the corresponding objects. Omit `--check` to regenerate it. The two Unicode page directories share identical pages. Each entry stores the regular width and the choice of a half-pixel or whole-pixel bold increment. Missing characters use the client missing-glyph advance.
 
 The [offline importer](../crates/native-fonts/) reads third-party providers and writes a [per-pack configuration](rendering.md#external-native-fonts). The server and WebAssembly player only read the measured data. During distribution, the verifier checks the final ZIP's positioning commands and reference order against the asset index.
 
@@ -120,3 +125,16 @@ cargo doc --locked --workspace --all-features --no-deps
 ```
 
 Cargo skips doctests for `forma-host` because it builds only a `cdylib`. Its API still appears in rustdoc. Open `target/doc/forma/index.html` and follow the links to the affected items.
+
+
+## Spatial development
+
+The [World API](../crates/engine/runtime/src/world.rs) resolves a snapshot for an authorized list of viewers. Each [mount](../crates/engine/runtime/src/world/mount.rs) owns a binding version and retains separate input and transform state for each connection. Supply a monotonically increasing revision covering model, theme, group membership and authorization changes. Reuse a revision only for equivalent inputs. Call `revoke` immediately when a login loses access.
+
+Use `WorldMount::sample_groups` with absolute logical time to advance shared timelines. The callback borrows the group and changed handles. Use `WorldMount::sample` for owned per-viewer lists. A backend retaining a pose baseline can call `WorldInstance::changes_since` with the last installed `sample_revision` for that same ticket. Rebuild when the ticket changes or the result is `None`. Track capture and observer movement separately. For input, look up the mount by its host identity, check the connection and use the binding version delivered with the presentation. The host remains responsible for reach, obstruction and permissions. Use `cancel_capture` on secondary input or when a page takes control.
+
+## Verifying world changes
+
+Start with `cargo test --locked -p forma-runtime --test world --test world_identity` and `cargo test --locked -p forma-preview --features build --test world`. Check the [publication contract](world-architecture.md#publication-contract) and the [benchmark workload](world-architecture.md#verify-the-design).
+
+For a live run, record the build profile, server tick rate, observer count, visible objects, entity pairings and bytes per connection. Separate initial publication from steady motion. Repeat join, leave, revoke, regrant and shutdown. Check that routes, captures and outstanding jobs return to baseline. Record simulated counts separately from measurements on a running server.

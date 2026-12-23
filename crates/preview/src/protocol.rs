@@ -52,10 +52,37 @@ impl WorldHover {
     }
 }
 
+#[derive(Default, Clone, Copy, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+/// Camera-relative input for the current world publication.
+pub enum RayGesture {
+    /// Highlight the nearest eligible hit.
+    Hover,
+    /// Clear the pointer.
+    Leave,
+    /// Primary click.
+    #[default]
+    Press,
+    /// Modified primary click.
+    ShiftPress,
+    /// Describe the geometry without activation.
+    Inspect,
+    /// Secondary click or pickup cancellation.
+    Secondary {
+        /// Whether the shift key was held.
+        shift: bool,
+    },
+    /// Horizontal and vertical wheel deltas.
+    Scroll([i32; 2]),
+}
+
 #[derive(Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Disconnect {},
+    Compare {
+        slot: Option<usize>,
+    },
     Player {
         slot: usize,
         reconnect: bool,
@@ -122,9 +149,12 @@ pub(crate) enum Request {
         paused: bool,
     },
     Recover {},
-    WorldHover {
+    WorldRay {
         generation: u32,
-        target: Option<WorldHover>,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        #[serde(default)]
+        gesture: RayGesture,
     },
     Reset {},
 }
@@ -189,7 +219,7 @@ impl Request {
             | Self::Navigate { generation, .. }
             | Self::Submit { generation, .. }
             | Self::Cancel { generation }
-            | Self::WorldHover { generation, .. } => Some(generation),
+            | Self::WorldRay { generation, .. } => Some(generation),
             _ => None,
         }
     }
@@ -300,7 +330,23 @@ impl<A: PreviewApp> PreviewSession<A> {
         client: u64,
         request: Request,
     ) -> Result<Option<String>, String> {
+        if self.is_world()
+            && matches!(
+                request,
+                Request::Dispatch { .. }
+                    | Request::Pressed { .. }
+                    | Request::Press { .. }
+                    | Request::Secondary { .. }
+                    | Request::Drag { .. }
+                    | Request::Hover { .. }
+                    | Request::Focus { .. }
+                    | Request::Navigate { .. }
+            )
+        {
+            return Err("world input requires a ray".into());
+        }
         match request {
+            Request::Compare { slot } => self.compare(slot)?,
             Request::Disconnect {} => self.disconnect(self.player())?,
             Request::Player { slot, reconnect } => {
                 if reconnect {
@@ -367,9 +413,12 @@ impl<A: PreviewApp> PreviewSession<A> {
             }
             Request::Motion { reduced } => self.reduce_motion(reduced),
             Request::Locale { tag } => self.set_client_locale(&tag)?,
-            Request::WorldHover { generation, target } => {
-                return self.set_world_hover(generation, target);
-            }
+            Request::WorldRay {
+                generation,
+                origin,
+                direction,
+                gesture,
+            } => return self.world_gesture(generation, origin, direction, gesture),
             Request::Reset {} => self.reset(),
             Request::Recover {} => return self.recover(client).map(Some),
         }

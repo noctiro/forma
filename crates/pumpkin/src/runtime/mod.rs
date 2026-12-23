@@ -35,7 +35,15 @@ impl<A> LiveNativeDialog<A> {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct Capture {
+    pub key: Key,
+    pub ticket: forma_runtime::world::WorldInput,
+    pub inbox: Weak<Inbox>,
+}
+
 pub(crate) struct Runtime {
+    pub captures: Mutex<HashMap<Connection, Arc<Capture>>>,
     pub context: Weak<Context>,
     pub(crate) game_clock: Mutex<game_clock::GameClock>,
     sequence: AtomicU64,
@@ -69,6 +77,7 @@ impl Runtime {
             packs,
             index,
             host,
+            captures: Mutex::default(),
             pending: Mutex::default(),
             routes: Mutex::default(),
             clients: Mutex::default(),
@@ -149,6 +158,7 @@ impl Runtime {
         Ok(())
     }
     pub fn left(&self, user: Connection) {
+        lock(&self.captures).remove(&user);
         let _ = self.pages.remove(user);
         self.pending(user, None);
         self.packs.remove(user);

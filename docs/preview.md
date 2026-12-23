@@ -43,7 +43,36 @@ Use **Backdrop** to check transparency against different backgrounds. The workbe
 
 ### Inspect the surface type
 
-The inspector shows **Screen**, **HUD**, **World Panel**, **Native Dialog** or **Native Form**. The snapshot field `presentation` uses the corresponding Rust variant name (`Screen`, `Hud`, `WorldPanel`, `NativeDialog`, `NativeForm`). A screen and a HUD share the viewport selector. Only a screen uses the simulated game cursor. Select a HUD entry to inspect its drawing without sending player input.
+The inspector shows **Screen**, **HUD**, **World Panel**, **Native Dialog** or **Native Form**. The snapshot field `presentation` uses the wire name (`Screen`, `Hud`, `WorldPanel`, `NativeDialog`, `NativeForm`). A screen and a HUD share the viewport selector. Only a screen uses the simulated game cursor. Select a HUD entry to inspect its drawing without sending player input.
+
+### Preview a world
+
+For a multiplayer transfer, compare two players viewing one placement. Put a source in a personal branch, then move it to a shared destination. Check that only the original viewer sees its private origin. Switch the other viewer to reduced motion and verify that the shared animation still completes once. A held assembly uses offsets from a single aim point for all its children. See [typed transfers](world.md#pick-up-and-place-a-group).
+
+Open a world entry in a WebGL 2 browser. Drag to turn the camera and use the camera button to switch between orbit and first person. Click a panel to activate its controls. Right-click sends a secondary press. Hold Shift for modified presses or horizontal scrolling. The wheel scrolls panels when the scene has scroll regions. Ctrl-wheel always changes the camera distance.
+
+Ctrl-click the world to inspect a snapshot without triggering its controls. The Inspector shows parent indices, sampled local and world transforms, local hit volumes, the nearest geometric hit and the input candidate. It also reports how many presentations and distinct spatial timelines the placement has. A pass-through decoration can be the nearest visible object while a different node receives input.
+
+Select **Compare** to show a second login alongside the active player. Click the inactive viewport once to focus it. The next click interacts with its contents. Each login keeps its own camera, language, theme, accessibility, page history and scroll state. Both views advance against one clock and share application changes. Select **Compare** again to return to one view.
+
+Custom preview adapters publish `PreviewSurface::World(WorldFrame::new(&scene, frames, selected)?)` with one frame per panel in scene order. A scene containing only objects uses an empty vector and selection zero. Its JSON snapshot has a world and a null `frame`. The wire name for world presentation remains `WorldPanel`.
+
+Send `RayGesture` through `PreviewSession::world_gesture` with the published generation, camera origin and direction. For a test that only exercises a binding, use `dispatch_panel_for_test(generation, panel, index)`. Read both indices from a semantic node’s `target`. The control index is local to that panel. This helper bypasses the camera and occlusion checks.
+
+Use `panel_pixels_into` to read a rectangle in one panel’s local coordinates. The peer flag reads the comparison pane without changing focus. The snapshot’s rectangles describe a virtual image. The browser requests tiles independently, so a large world never needs a single texture spanning all panels. `pixels_hd()` rejects full world images above 16,777,216 logical pixels.
+
+Register a static model on the workbench using the item or block identifier from the world declaration.
+
+```rust
+let bench = Workbench::program("Shop", program())?
+    .preview_glb("shop:lamp", "models/lamp.glb");
+```
+
+Export a binary glTF file with embedded textures and triangle meshes. Apply modifiers before export and disable animation, skins, morph targets and compression. The native build reads the file, bakes the scene transforms and includes the result in the preview bundle. Both the live browser and offline HTML use that bundle. Missing models show a placeholder and a diagnostic. Use `preview_model` for meshes built in Rust, including cuboids with per-face UVs.
+
+Click a pickable object to hold it, click a drop target to place it, or right-click to cancel. Move the pointer to aim the held object. A green tint marks a candidate destination and a red tint marks an invalid target. The application still decides whether to accept a drop. Pickup state belongs to the current preview player.
+
+The Pumpkin program adapter uses native item IDs, optional resource-pack models and block IDs with valid state properties. The browser GLB only supplies preview geometry.
 
 ### Check HUD coverage
 
@@ -63,7 +92,7 @@ Run `cargo run -p forma-themes -- preview`. Select **Change theme** for one play
 
 Live tabs share one simulation. Opening another tab joins the current page. Player changes, pause and manual steps are visible in every tab. Background, zoom, viewport and raster inspection remain local. The server stops the clock while all tabs are hidden. Offline files run an independent simulation in each tab.
 
-A program starts with two player slots. Each slot opens on demand and has its own connection, screen history, input focus, form drafts and timers. The model is shared. A world panel follows its declared `ScrollScope`.
+A program starts with two player slots. Each slot opens on demand and has its own connection, screen history, input focus, form drafts and timers. The model is shared. Each observer has independent world panel viewports.
 
 | Action | Effect |
 | --- | --- |
@@ -91,7 +120,7 @@ cargo run -p forma-quickstart -- pack
 
 For `Project::workbench`, `preview` and `check` cover the opening, first, middle and last lazy windows. Add a specific case with `program.sample_viewport("board", model, NodeId::new("rows"), ScrollTarget::row("Alex", ScrollAlign::Start))`. `check --full`, `pack`, `package` and `export-html` traverse each declared document one viewport at a time, including models registered only through `sample_viewport`. Only the current window needs a render tree. Include conditional models with `Program::sample`. A custom atlas builder defines its own resource coverage.
 
-`Workbench::build_atlas_with(Coverage::Full)` and `validate_with(index, Coverage::Full)` expose the same traversal to other tools. `Workbench::representative_samples()` opts into quick coverage for large datasets whose resources are already covered by an external catalog.
+`Workbench::build_atlas_with(Coverage::Full)` and `validate_with(index, Coverage::Full)` expose the same traversal to other tools. Pass `Coverage::Quick` explicitly for a representative sample. Full coverage always traverses the entire dataset.
 
 `check` compiles the registered views and samples, decodes the resource index and validates the frames against it. `pack` also writes the Minecraft resource pack to `dist/quickstart/forma.zip`. Use [`package`](plugin.md#build-and-install-a-bundle) in a plugin project to build the matching native library.
 

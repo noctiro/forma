@@ -30,7 +30,7 @@ Drawing callbacks receive `&PreviewEnvironment`. For example, use `|env| if env.
 | Screen | `screen` | Action handler with `ActionContext` |
 | HUD | `hud` for one layer or `hud_stack` for several | Passive |
 | Native dialog | `native_dialog` or `interactive_native_dialog` | Passive or primary actions |
-| World panel | `world_panel` or `interactive_world_panel` | Passive or panel actions |
+| World | `world` | Spatial actions, pickup and embedded panel controls |
 | Native form | `native_form` | `Some(FormValues)` on submit, `None` on cancel |
 
 Use `on_reset` to clear state stored outside the program, such as a simulated server’s request log. See [Rust preview tests](../crates/forma/guide/testing.md) for dispatch, timers and pixels.
@@ -162,3 +162,9 @@ The benchmarks exclude HTTP and browser drawing. Only the RGBA group samples pix
 | RGBA | Compare owned output, a reusable full buffer and a reusable 128 × 72 region. |
 
 For memory profiling, measure the [native bundle](../crates/preview/src/bundle/mod.rs) before and after dropping the atlas. Count pixel buffers separately. A 2,880 × 1,620 RGBA frame occupies 18,662,400 bytes. One server band at that width uses 1,036,800 bytes.
+
+## Checking world isolation
+
+Use simulated data in the trusted workbench. Compare two players, scroll one panel, pick up an assembly and switch entries. Check the other player’s panel, pose and active controls. Reconnect the first player and confirm that the previous capture and pending callbacks are gone. Repeat with the offline page. All tabs attached to one live workbench intentionally control the same simulation.
+
+A texture upload depends on both the changed pixels and their mapping into the current atlas. When panels move between atlas rectangles, recheck texture coordinates even for a retained image.

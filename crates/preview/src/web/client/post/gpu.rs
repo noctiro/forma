@@ -180,7 +180,7 @@ impl Drop for Target {
     }
 }
 
-pub(super) struct Program {
+pub(in crate::web::client) struct Program {
     gl: Gl,
     handle: WebGlProgram,
     time: Option<Location>,

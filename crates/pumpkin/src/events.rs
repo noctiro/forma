@@ -78,6 +78,10 @@ impl EventRwHandler<PacketReceivedEvent> for Runtime {
             if event.cancelled {
                 return;
             }
+            self.cancel_world_pickup(event, packet);
+            if event.cancelled {
+                return;
+            }
             if packet == play::SET_CARRIED_ITEM {
                 if let Err(error) = self.route_panel_wheel(event) {
                     report(&self.context, "panel scroll", &error);

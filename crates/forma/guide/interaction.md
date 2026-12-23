@@ -110,7 +110,7 @@ fn update(name: &mut Model<'_, String>, _: Msg, _: UpdateContext) -> Effects<Msg
 let app = Program::with_model(|| String::from("North"), update)
     .screen("edit", |_| button("Save").on_press(Msg::Save));
 let mut state = app.store();
-let commands = state.update(&app, Msg::Save);
+let commands = state.update(&app, Msg::Save).expect("model update");
 assert_eq!(state.revision(), 0);
 let source = app.surface("edit")?.id();
 commands.validate(&app, source)?;

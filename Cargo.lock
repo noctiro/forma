@@ -462,6 +462,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
+name = "byteorder-lite"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
+
+[[package]]
 name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1422,9 +1428,9 @@ dependencies = [
  "forma-model",
  "forma-post",
  "forma-preview",
+ "forma-projection",
  "forma-render",
  "forma-runtime",
- "forma-scene",
  "forma-vector",
  "forma-widgets",
  "serde_json",
@@ -1435,8 +1441,11 @@ name = "forma-assets"
 version = "1.0.0"
 dependencies = [
  "forma-model",
- "forma-scene",
+ "forma-projection",
  "forma-vector",
+ "glam",
+ "gltf",
+ "image",
  "png",
  "serde",
  "serde_json",
@@ -1464,12 +1473,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "forma-discovery"
+version = "1.0.0"
+dependencies = [
+ "forma-assets",
+ "forma-layout",
+ "forma-model",
+ "forma-render",
+]
+
+[[package]]
 name = "forma-font-compiler"
 version = "1.0.0"
 dependencies = [
  "forma-assets",
  "forma-model",
- "forma-scene",
+ "forma-projection",
  "forma-vector",
  "serde",
  "serde_json",
@@ -1516,7 +1535,7 @@ version = "1.0.0"
 dependencies = [
  "cosmic-text",
  "forma-model",
- "forma-scene",
+ "forma-projection",
  "unicode-bidi",
  "unicode-linebreak",
  "unicode-segmentation",
@@ -1567,7 +1586,16 @@ name = "forma-model"
 version = "1.0.0"
 dependencies = [
  "forma-i18n",
+ "forma-motion",
  "hashbrown 0.17.2",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "forma-motion"
+version = "1.0.0"
+dependencies = [
  "serde",
  "thiserror 2.0.21",
 ]
@@ -1577,7 +1605,7 @@ name = "forma-native-fonts"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "forma-scene",
+ "forma-projection",
  "png",
  "serde",
  "serde_json",
@@ -1618,17 +1646,19 @@ dependencies = [
  "criterion",
  "form_urlencoded",
  "forma-assets",
+ "forma-discovery",
  "forma-i18n",
  "forma-layout",
  "forma-model",
  "forma-post",
+ "forma-projection",
  "forma-render",
  "forma-runtime",
- "forma-scene",
  "forma-vector",
  "forma-widgets",
  "futures-channel",
  "futures-util",
+ "glam",
  "gloo-net 0.8.0",
  "js-sys",
  "leptos",
@@ -1644,6 +1674,17 @@ dependencies = [
  "wasm-bindgen-cli-support",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "forma-projection"
+version = "1.0.0"
+dependencies = [
+ "forma-model",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "smol_str",
 ]
 
 [[package]]
@@ -1688,7 +1729,8 @@ dependencies = [
  "forma-font-compiler",
  "forma-layout",
  "forma-model",
- "forma-scene",
+ "forma-motion",
+ "forma-projection",
  "forma-vector",
  "serde",
 ]
@@ -1701,18 +1743,18 @@ dependencies = [
  "forma-model",
  "forma-post",
  "forma-render",
+ "forma-spatial",
+ "serde",
  "smallvec",
 ]
 
 [[package]]
-name = "forma-scene"
+name = "forma-spatial"
 version = "1.0.0"
 dependencies = [
- "forma-model",
- "serde",
- "serde_json",
- "smallvec",
- "smol_str",
+ "forma-motion",
+ "glam",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1901,6 +1943,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "151665d9be52f9bb40fc7966565d39666f2d1e69233571b71b87791c7e0528b3"
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1986,6 +2034,42 @@ checksum = "f8ac997482faa54527938d8cc23eeef882d9a68cbce4a9d10bb3d6dbf0d2fbf0"
 dependencies = [
  "cc",
  "glob",
+]
+
+[[package]]
+name = "gltf"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3ce1918195723ce6ac74e80542c5a96a40c2b26162c1957a5cd70799b8cacf7"
+dependencies = [
+ "byteorder",
+ "gltf-json",
+ "lazy_static",
+ "serde_json",
+]
+
+[[package]]
+name = "gltf-derive"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14070e711538afba5d6c807edb74bcb84e5dbb9211a3bf5dea0dfab5b24f4c51"
+dependencies = [
+ "inflections",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "gltf-json"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6176f9d60a7eab0a877e8e96548605dedbde9190a7ae1e80bbcc1c9af03ab14"
+dependencies = [
+ "gltf-derive",
+ "serde",
+ "serde_derive",
+ "serde_json",
 ]
 
 [[package]]
@@ -2343,6 +2427,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "image"
+version = "0.25.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
+dependencies = [
+ "bytemuck",
+ "byteorder-lite",
+ "moxcms",
+ "num-traits",
+ "png",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2353,6 +2452,12 @@ dependencies = [
  "serde",
  "serde_core",
 ]
+
+[[package]]
+name = "inflections"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a257582fdcde896fd96463bf2d40eefea0580021c0712a0e2b028b60b47a837a"
 
 [[package]]
 name = "inotify"
@@ -2888,6 +2993,16 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moxcms"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
+dependencies = [
+ "num-traits",
+ "pxfm",
 ]
 
 [[package]]
@@ -3747,6 +3862,12 @@ dependencies = [
  "xxhash-rust",
  "zrip",
 ]
+
+[[package]]
+name = "pxfm"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
 
 [[package]]
 name = "quinn-udp"
@@ -6448,4 +6569,19 @@ checksum = "9da2c55532dbf13078afbebe13275deedfca52a509ae6009d53eff22d129e9eb"
 dependencies = [
  "fearless_simd",
  "zrip-core",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+dependencies = [
+ "zune-core",
 ]

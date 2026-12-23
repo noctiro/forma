@@ -25,7 +25,7 @@ pub(super) enum Config {
     ),
     Hud(RenderBudget),
     NativeDialog(Profile, forma_model::NativeDialogMode),
-    WorldPanel {
+    World {
         profile: Profile,
         palette: forma_model::CursorPalette,
         reduced: bool,
@@ -45,9 +45,9 @@ impl From<&Surface> for Config {
             // ordering and the physical viewport offset belong to composition.
             Surface::Hud { budget, .. } => Self::Hud(*budget),
             Surface::NativeDialog { profile, mode } => Self::NativeDialog(*profile, mode.clone()),
-            Surface::WorldPanel {
+            Surface::World {
                 profile, options, ..
-            } => Self::WorldPanel {
+            } => Self::World {
                 profile: *profile,
                 palette: options.cursor_palette,
                 reduced: options.motion == forma_render::motion::MotionPolicy::Reduced,
@@ -61,7 +61,7 @@ impl From<&Surface> for Config {
 pub(super) enum Frame {
     Canvas(Arc<CanvasFrame<usize>>),
     NativeDialog(Arc<NativeDialogFrame<usize>>),
-    WorldPanel(Arc<WorldPanelFrame<usize>>),
+    World(Arc<WorldPanelFrame<usize>>),
     NativeForm,
 }
 impl Frame {
@@ -69,7 +69,7 @@ impl Frame {
         match self {
             Self::Canvas(frame) => frame.accepts(patch),
             Self::NativeDialog(frame) => frame.accepts(patch),
-            Self::WorldPanel(frame) => frame.accepts(patch),
+            Self::World(frame) => frame.accepts(patch),
             Self::NativeForm => false,
         }
     }
@@ -80,7 +80,7 @@ impl Frame {
     ) -> Result<Self, EngineError> {
         Ok(match self {
             Self::Canvas(frame) => Self::Canvas(Arc::new(frame.patched(index, patch)?)),
-            Self::WorldPanel(frame) => Self::WorldPanel(Arc::new(frame.patched(index, patch)?)),
+            Self::World(frame) => Self::World(Arc::new(frame.patched(index, patch)?)),
             Self::NativeDialog(frame) => Self::NativeDialog(Arc::new(frame.patched(index, patch)?)),
             Self::NativeForm => {
                 return Err(EngineError::Unavailable("text input has no drawing layers"));
@@ -103,7 +103,7 @@ impl Frame {
         // Host preferences can be stricter than the declaration's theme. Apply
         // them once per cached drawing, including viewer-only skins and tips.
         let reduced = matches!(config, Config::Screen(motion, ..) if motion.reduced)
-            || matches!(config, Config::WorldPanel { reduced: true, .. });
+            || matches!(config, Config::World { reduced: true, .. });
         if reduced && !source.presentation.is_some_and(|p| p.motion.reduced) {
             view.tree_mut().reduce_motion();
         }
@@ -121,12 +121,12 @@ impl Frame {
             Config::NativeDialog(profile, mode) => Self::NativeDialog(Arc::new(
                 NativeDialogFrame::render_resolved(&engine, index, *profile, mode.clone(), view)?,
             )),
-            Config::WorldPanel {
+            Config::World {
                 profile, palette, ..
             } => {
                 let mut frame = WorldPanelFrame::render(&engine, index, *profile, view)?;
                 frame.cursor_palette = *palette;
-                Self::WorldPanel(Arc::new(frame))
+                Self::World(Arc::new(frame))
             }
             Config::NativeForm => Self::NativeForm,
         })

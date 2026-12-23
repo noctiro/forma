@@ -30,10 +30,13 @@ impl Default for PreviewRasterOptions {
 #[derive(Clone)]
 enum Drawing {
     Single(Arc<GlyphStream>),
-    World {
-        planes: Arc<[forma_render::WorldPlane]>,
-        focus: Option<Arc<WorldFocus>>,
-    },
+    World(Arc<[Page]>),
+}
+#[derive(Clone)]
+struct Page {
+    rect: Rect,
+    planes: Arc<[forma_render::WorldPlane]>,
+    focus: Option<Arc<WorldFocus>>,
 }
 
 // A tab can finish reading the frame it received while the shared clock advances.
@@ -47,6 +50,19 @@ pub(crate) struct PixelSource {
 }
 
 impl PixelSource {
+    /// Narrow an immutable publication to one local panel coordinate system.
+    pub(crate) fn panel(mut self, index: usize) -> Result<Self, String> {
+        let Drawing::World(pages) = &self.drawing else {
+            return Err("expected world".into());
+        };
+        let mut page = pages.get(index).ok_or("missing panel")?.clone();
+        page.rect.left = 0;
+        page.rect.top = 0;
+        self.bounds = Some(page.rect);
+        self.drawing = Drawing::World(Arc::new([page]));
+        Ok(self)
+    }
+
     pub(crate) fn request(
         &self,
         region: Rect,
@@ -64,7 +80,7 @@ impl PixelSource {
             options: RasterOptions {
                 elapsed_secs: self.elapsed_secs,
                 carrier_grid: settings.carrier_grid,
-                alpha_cutoff: (matches!(self.drawing, Drawing::World { .. })
+                alpha_cutoff: (matches!(self.drawing, Drawing::World(_))
                     && settings.world_alpha_cutoff)
                     .then_some(WORLD_ALPHA_CUTOFF),
             },
@@ -99,14 +115,26 @@ impl PixelRequest {
                 FlatMetrics::Dialog.stride(),
                 self.options,
             ),
-            Drawing::World { planes, focus } => raster.composite_world_into(
-                image,
-                planes,
-                self.canvas,
-                region,
-                focus.as_deref(),
-                self.options,
-            ),
+            Drawing::World(pages) => {
+                for page in pages.iter().filter(|p| p.rect.intersect(region).is_some()) {
+                    let r = page.rect;
+                    let local = Rect::new(
+                        region.left - r.left,
+                        region.top - r.top,
+                        region.width,
+                        region.height,
+                    );
+                    raster.composite_world_into(
+                        image,
+                        &page.planes,
+                        Rect::new(0, 0, r.width, r.height),
+                        local,
+                        page.focus.as_deref(),
+                        self.options,
+                    )?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -118,12 +146,22 @@ impl<A: PreviewApp> PreviewSession<A> {
     ///
     /// Reports invalid bounds and unresolved drawing resources.
     pub fn pixels_hd(&self) -> Result<Vec<u8>, String> {
-        let Some((width, height)) = self
+        let Some((mut width, mut height)) = self
             .published()
             .and_then(|frame| frame.surface.dimensions())
         else {
             return Ok(Vec::new());
         };
+        if let Some(rect) = self.pixel_source()?.bounds {
+            if i64::from(rect.width) * i64::from(rect.height) > 16_777_216 {
+                return Err("large worlds require tiled pixel reads".into());
+            }
+            width = rect.width.try_into().map_err(|_| "use tiled pixel reads")?;
+            height = rect
+                .height
+                .try_into()
+                .map_err(|_| "use tiled pixel reads")?;
+        }
         self.pixels(0, 0, width, height)
     }
 
@@ -132,7 +170,13 @@ impl<A: PreviewApp> PreviewSession<A> {
     /// # Errors
     ///
     /// Reports missing frames, invalid bounds and unresolved drawing resources.
-    pub fn pixels(&self, x: u16, y: u16, width: u16, height: u16) -> Result<Vec<u8>, String> {
+    pub fn pixels(
+        &self,
+        x: impl Into<i32>,
+        y: impl Into<i32>,
+        width: u16,
+        height: u16,
+    ) -> Result<Vec<u8>, String> {
         self.pixel_request(Rect::new(x.into(), y.into(), width.into(), height.into()))?
             .render()
             .map_err(|error| error.to_string())
@@ -166,7 +210,51 @@ impl<A: PreviewApp> PreviewSession<A> {
         viewport: crate::PreviewViewport,
         options: PreviewRasterOptions,
     ) -> Result<(), String> {
-        let request = self.pixel_source()?.request(region, viewport, options)?;
+        self.pane_pixels_into(false, region, image, viewport, options)
+    }
+    /// Read either side of the current comparison without switching focus.
+    /// # Errors
+    /// Rejects an absent pane, invalid dimensions and missing raster data.
+    pub fn pane_pixels_into(
+        &self,
+        peer: bool,
+        region: Rect,
+        image: &mut [u8],
+        viewport: crate::PreviewViewport,
+        options: PreviewRasterOptions,
+    ) -> Result<(), String> {
+        self.read_pixels(&self.pane_source(peer)?, region, image, viewport, options)
+    }
+
+    /// Read one panel using its local logical coordinates and published panel index.
+    /// # Errors
+    /// Rejects missing panels and rectangles that extend into adjacent panels.
+    pub fn panel_pixels_into(
+        &self,
+        peer: bool,
+        panel: usize,
+        region: Rect,
+        image: &mut [u8],
+        options: PreviewRasterOptions,
+    ) -> Result<(), String> {
+        self.read_pixels(
+            &self.pane_source(peer)?.panel(panel)?,
+            region,
+            image,
+            crate::PreviewViewport::default(),
+            options,
+        )
+    }
+
+    fn read_pixels(
+        &self,
+        source: &PixelSource,
+        region: Rect,
+        image: &mut [u8],
+        viewport: crate::PreviewViewport,
+        options: PreviewRasterOptions,
+    ) -> Result<(), String> {
+        let request = source.request(region, viewport, options)?;
         if image.len() != request.size {
             return Err(PreviewError::InvalidBounds.to_string());
         }
@@ -197,24 +285,50 @@ impl<A: PreviewApp> PreviewSession<A> {
     }
 
     pub(crate) fn pixel_source(&self) -> Result<PixelSource, String> {
-        let published = self.published().ok_or("missing frame")?;
+        self.pane_source(false)
+    }
+
+    pub(crate) fn pane_source(&self, peer: bool) -> Result<PixelSource, String> {
+        let published = if peer {
+            self.companion
+                .as_ref()
+                .filter(|c| c.publication == super::Publication::Ready)
+                .and_then(|c| c.active.frame.as_deref())
+        } else {
+            self.published()
+        }
+        .ok_or("missing frame")?;
         let surface = &published.surface;
         let (width, height) = surface.dimensions().ok_or("missing frame")?;
-        let bounds = (!matches!(surface, PreviewSurface::Screen(_) | PreviewSurface::Hud(_)))
+        let mut bounds = (!matches!(surface, PreviewSurface::Screen(_) | PreviewSurface::Hud(_)))
             .then(|| Rect::new(0, 0, width.into(), height.into()));
         let drawing = match surface {
             PreviewSurface::Screen(frame) | PreviewSurface::Hud(frame) => {
                 Drawing::Single(frame.shared_stream())
             }
             PreviewSurface::NativeDialog(frame) => Drawing::Single(frame.shared_stream()),
-            PreviewSurface::WorldPanel(frame) => {
+            PreviewSurface::World(world) => {
+                let frame = world.active().ok_or("missing panel")?;
                 let focus = Rasterizer::new(&self.bundle)
                     .prepare_focus(frame, published.world_hover)
                     .map_err(|error| error.to_string())?;
-                Drawing::World {
-                    planes: frame.shared_planes(),
-                    focus: focus.map(Arc::new),
+                let mut focus = focus.map(Arc::new);
+                let mut pages = Vec::new();
+                let mut width = 0;
+                let mut height = 0;
+                for (i, ([x, y, w, h], other)) in world.panels.iter().enumerate() {
+                    let rect = Rect::new(*x, *y, *w, *h);
+                    width = width.max(rect.left + rect.width);
+                    height = height.max(rect.top + rect.height);
+                    let current = i == world.selected;
+                    pages.push(Page {
+                        rect,
+                        planes: if current { frame } else { other }.shared_planes(),
+                        focus: if current { focus.take() } else { None },
+                    });
                 }
+                bounds = Some(Rect::new(0, 0, width, height));
+                Drawing::World(pages.into())
             }
             PreviewSurface::NativeForm(_) => return Err("missing frame".into()),
         };
@@ -231,7 +345,7 @@ impl<A: PreviewApp> PreviewSession<A> {
 mod tests {
     use super::*;
     use crate::Workbench;
-    use forma_model::{DENSITY, Node, Profile};
+    use forma_model::{DENSITY, Node};
 
     #[test]
     fn failed_publication_preserves_the_raster_clock_until_retry() {
@@ -287,13 +401,17 @@ mod tests {
     #[test]
     fn captured_world_focus_survives_hover_changes_across_bands() {
         let mut session = Workbench::new("Focus")
-            .interactive_world_panel(
+            .world(
                 "board",
                 "Board",
-                Profile::new(100, 60),
                 |_| {
-                    Node::stack("root")
-                        .child(Node::new("control").at(20, 15).size(42, 30).on_click(()))
+                    forma_runtime::world::panel_with(
+                        forma_model::View::from_node(
+                            Node::stack("root")
+                                .child(Node::new("control").at(20, 15).size(42, 30).on_click(())),
+                        ),
+                        forma_runtime::world::PanelOptions::new().resolution([100, 60]),
+                    )
                 },
                 |_, _| Ok(()),
             )
@@ -331,9 +449,17 @@ mod tests {
                 },
                 |_| Node::new("tile").size(9, 7).bg_rgb(0x123456),
             )
-            .world_panel("world", "World", Profile::new(64, 48), |_| {
-                Node::new("empty")
-            })
+            .world(
+                "world",
+                "World",
+                |_| {
+                    forma_runtime::world::panel_with(
+                        forma_model::View::from_node(Node::new("empty")),
+                        forma_runtime::world::PanelOptions::new().resolution([64, 48]),
+                    )
+                },
+                |_, (): ()| Ok(()),
+            )
             .into_session()
             .unwrap();
         let region = Rect::new(2, 1, 20, 12);

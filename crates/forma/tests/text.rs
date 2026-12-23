@@ -39,7 +39,7 @@ fn native_flat_rows_snap_to_the_nearest_complete_line_for_static_and_retained_vi
 #[test]
 fn mixed_type_sizes_native_text_and_inline_items_share_a_baseline() {
     use forma_model::NativeAsset;
-    use forma_scene::{DrawOp, native_metrics};
+    use forma_projection::{DrawOp, native_metrics};
 
     let rich = RichText::new()
         .span(TextSpan::new("Atlas").font(Font::baked()).size(24))
@@ -194,7 +194,7 @@ fn shaped_text_and_clipping_replay_without_a_font_book() {
 #[test]
 fn native_text_respects_the_same_line_limit_for_breaks_and_wrapping() {
     use forma_model::NativeAsset;
-    use forma_scene::DrawOp;
+    use forma_projection::DrawOp;
 
     let view = |content, max_lines| {
         Node::text("message", content).styled(Style {
@@ -244,7 +244,7 @@ fn native_text_respects_the_same_line_limit_for_breaks_and_wrapping() {
 fn packaged_single_lines_realign_only_when_the_full_text_fits() {
     use forma_layout::TextProvider;
     use forma_model::TextAlign;
-    use forma_scene::Constraint;
+    use forma_projection::Constraint;
     for align in [TextAlign::Start, TextAlign::Center, TextAlign::End] {
         let fonts = support::fonts();
         let style = Typography {
@@ -603,7 +603,7 @@ fn world_images_batch_at_their_requested_scale_in_static_and_retained_panels() {
 #[test]
 fn native_images_use_requested_destination() {
     use forma_model::{ImageSpec, NativeAsset, Rect};
-    use forma_scene::DrawOp;
+    use forma_projection::DrawOp;
     let image = ImageSpec::new(NativeAsset::item("minecraft:item/apple"));
     let root = Node::stack("root").child(Node::image("apple", image).height(28).at(7, 5));
     let scene = Engine::default()
@@ -617,7 +617,7 @@ fn native_images_use_requested_destination() {
 #[test]
 fn inline_image_reserves_requested_advance_and_aligns_to_text_baseline() {
     use forma_model::{InlineAlign, InlineImage, NativeAsset};
-    use forma_scene::DrawOp;
+    use forma_projection::DrawOp;
     let rich = RichText::new()
         .image(
             InlineImage::new(NativeAsset::item("minecraft:item/apple"))

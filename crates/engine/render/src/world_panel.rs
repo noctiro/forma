@@ -4,7 +4,7 @@ use crate::{
 use forma_assets::Atlas;
 use forma_font_compiler::FlatMetrics;
 use forma_model::{Bindings, EngineError, MouseButton, Profile};
-use forma_scene::{Hit, Projection, Semantics};
+use forma_projection::{Hit, Projection, Semantics};
 use std::sync::Arc;
 
 /// Stable identity within a world panel, independent of the current depth.
@@ -56,7 +56,7 @@ pub struct WorldPanelFrame<A> {
     planes: Arc<[WorldPlane]>,
     static_count: usize,
     targets: Arc<crate::bindings::Targets>,
-    boxes: Arc<[forma_scene::BoxInfo]>,
+    boxes: Arc<[forma_projection::BoxInfo]>,
     actions: Arc<Bindings<A>>,
     semantics: Arc<[Semantics]>,
 }
@@ -185,7 +185,7 @@ impl<A> WorldPanelFrame<A> {
             plan,
             planes: displays.into(),
             static_count,
-            targets: crate::bindings::Targets::shared(forma_scene::ResolvedHits {
+            targets: crate::bindings::Targets::shared(forma_projection::ResolvedHits {
                 targets: scene.targets,
                 cursors: scene.cursors,
             }),
@@ -251,7 +251,7 @@ impl<A> WorldPanelFrame<A> {
         Ok(())
     }
     /// Inspect layout boxes with the current layer positions applied.
-    pub fn layout_boxes(&self) -> std::borrow::Cow<'_, [forma_scene::BoxInfo]> {
+    pub fn layout_boxes(&self) -> std::borrow::Cow<'_, [forma_projection::BoxInfo]> {
         match &self.plan {
             Some(plan) => plan.layout_boxes(&self.boxes),
             None => std::borrow::Cow::Borrowed(&self.boxes),
@@ -281,7 +281,7 @@ impl<A> WorldPanelFrame<A> {
     }
 
     /// Additional hints outside regular input and tooltip targets.
-    pub fn cursor_regions(&self) -> &[forma_scene::CursorRegion] {
+    pub fn cursor_regions(&self) -> &[forma_projection::CursorRegion] {
         &self.targets.cursors
     }
 
@@ -343,7 +343,7 @@ impl<A> WorldPanelFrame<A> {
         crate::bindings::local(self.target(index)?, left, top)
     }
     /// All declared regions including those covered by a modal.
-    pub fn declared_scroll_regions(&self) -> &[forma_scene::ScrollRegion] {
+    pub fn declared_scroll_regions(&self) -> &[forma_projection::ScrollRegion] {
         self.plan
             .as_ref()
             .map_or(&[], |p| p.scroll_regions.as_ref())
@@ -358,7 +358,7 @@ impl<A> WorldPanelFrame<A> {
     /// Visible, enabled viewports in the active modal scope.
     pub fn scroll_regions(
         &self,
-    ) -> impl Iterator<Item = (forma_model::Rect, &forma_scene::ScrollRegion)> {
+    ) -> impl Iterator<Item = (forma_model::Rect, &forma_projection::ScrollRegion)> {
         self.plan
             .iter()
             .flat_map(|p| crate::plan::InteractionMap(p).regions())
@@ -487,7 +487,7 @@ impl<A> WorldPanelFrame<A> {
     }
 
     /// Frontmost unblocked viewport at a logical point, including its end stops.
-    pub fn scroll_region_at(&self, point: [i32; 2]) -> Option<&forma_scene::ScrollRegion> {
+    pub fn scroll_region_at(&self, point: [i32; 2]) -> Option<&forma_projection::ScrollRegion> {
         let plan = self.plan.as_ref()?;
         plan.scroll_regions
             .get(crate::plan::InteractionMap(plan).target(point)?)

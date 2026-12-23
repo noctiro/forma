@@ -1,5 +1,5 @@
 use super::Pass;
-use forma_scene::{PaintKind, PaintSpan, Primitive, Projection};
+use forma_projection::{PaintKind, PaintSpan, Primitive, Projection};
 
 impl Pass<'_, '_, '_> {
     pub(super) fn finish_span(

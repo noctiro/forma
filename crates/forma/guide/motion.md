@@ -135,9 +135,9 @@ let app = Program::new(|| None, update)
         ]).key("page")
     });
 let mut store = app.store();
-let replay = store.update(&app, Msg::Replay);
+let replay = store.update(&app, Msg::Replay).expect("model update");
 replay.validate(&app, app.surface("status")?.id())?;
-let _ = store.update(&app, Msg::Ended(AnimationOutcome::Finished));
+let _ = store.update(&app, Msg::Ended(AnimationOutcome::Finished)).expect("model update");
 assert_eq!(*store.model(), Some(AnimationOutcome::Finished));
 # Ok::<(), EngineError>(())
 ```

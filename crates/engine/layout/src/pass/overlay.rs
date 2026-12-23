@@ -280,7 +280,7 @@ impl<'tree> Pass<'_, 'tree, '_> {
 pub(super) fn collect_motion(
     owner: &str,
     root: &Node,
-    scene: &mut forma_scene::Projection,
+    scene: &mut forma_projection::Projection,
 ) -> Result<(), EngineError> {
     let width = scene.responsive.get(&root.key).copied().unwrap_or_default();
     let node = root.resolve(width);
@@ -304,7 +304,7 @@ pub(super) fn collect_motion(
     if clip.is_some() || node.image_sources().any(|s| s.animation().is_some()) {
         scene.tooltip_motion.insert(
             node.key.clone(),
-            forma_scene::TooltipMotion {
+            forma_projection::TooltipMotion {
                 owner: owner.into(),
                 clip,
             },

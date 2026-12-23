@@ -23,7 +23,7 @@ pub enum Command<M, E = Infallible> {
     ScrollBy(forma_model::NodeId, [i32; 2]),
     /// Control a mounted animation by its scoped node path.
     Animation(forma_model::AnimationId, forma_model::AnimationCommand),
-    /// Deliver a message after a delay while the screen or live native dialog remains mounted.
+    /// Deliver a message after a delay while the screen, world or live native dialog remains mounted.
     After(Duration, M),
     /// Ask the host's effect handler to perform application-specific work.
     External(E),
@@ -136,6 +136,7 @@ impl<M, E> Effects<M, E> {
                     if !matches!(
                         kind,
                         SurfaceKind::Screen
+                            | SurfaceKind::World
                             | SurfaceKind::NativeDialog(crate::NativeDialogMode::Live { exit: _ })
                     ) =>
                 {

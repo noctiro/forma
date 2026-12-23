@@ -37,10 +37,10 @@ let app = Program::new(|| Filter { open: false, choice: "All" }, update)
     .sample(Filter { open: true, choice: "All" })
     .sample(Filter { open: false, choice: "Online" });
 let mut store = app.store();
-let _ = store.update(&app, Msg::Toggle);
+let _ = store.update(&app, Msg::Toggle).expect("model update");
 let opened = view(store.model()).resolve(app.appearance())?;
 assert!(opened.tree().state.expanded);
-let _ = store.update(&app, Msg::Pick("Online"));
+let _ = store.update(&app, Msg::Pick("Online")).expect("model update");
 assert_eq!(store.model().choice, "Online");
 assert!(!store.model().open);
 # Ok::<(), EngineError>(())

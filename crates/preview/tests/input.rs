@@ -1,9 +1,7 @@
 //! Input dispatch through the same workbench interface as the browser.
 #![cfg(all(feature = "build", not(target_arch = "wasm32")))]
 
-use forma_model::{
-    Affine2, Direction, Input, Layer, Modifiers, MouseButton, Node, Profile, Shortcut,
-};
+use forma_model::{Affine2, Direction, Input, Layer, Modifiers, MouseButton, Node, Shortcut};
 use forma_preview::{ActionContext, Workbench};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -49,26 +47,63 @@ fn preview_validates_targets_and_preserves_buttons_modifiers_and_local_pixels() 
     };
     let workbench = Workbench::new("Tools")
         .screen("canvas", "Canvas", view, record.clone())
-        .interactive_world_panel("panel", "Panel", Profile::new(60, 60), view, record);
+        .world(
+            "panel",
+            "Panel",
+            move |env| {
+                forma_runtime::world::panel_with(
+                    forma_model::View::from_node(view(env)),
+                    forma_runtime::world::PanelOptions::new().resolution([60, 60]),
+                )
+            },
+            move |ctx, msg| record(ctx, &msg),
+        );
     let mut session = workbench.into_session().unwrap();
     for entry in 0..2 {
         session.open(entry).unwrap();
         let initial = session.render().unwrap();
         let first = generation(&initial).unwrap();
         let snapshot: Value = serde_json::from_str(&initial).unwrap();
-        let tool = target(&snapshot, "tool").unwrap();
+        let tool = target(
+            &snapshot,
+            if entry == 0 {
+                "tool"
+            } else {
+                "panel-1/root/tool"
+            },
+        )
+        .unwrap();
         assert_eq!(tool["primary"], true);
         assert_eq!(tool["secondary"], true);
         assert_eq!(tool["drag"], false);
         let point = [16, 17];
         assert!(session.press(first, 1, point, false).is_err());
         assert!(session.press(first, 0, [2, 2], false).is_err());
-        session.press(first, 0, point, true).unwrap();
-        assert!(!session.secondary_press(first, point, false).unwrap());
-        let second = generation(&session.render().unwrap()).unwrap();
-        assert!(!session.secondary_press(first, point, false).unwrap());
-        assert!(session.secondary_press(second, point, false).unwrap());
-        session.render().unwrap();
+        if entry == 0 {
+            session.press(first, 0, point, true).unwrap();
+            assert!(!session.secondary_press(first, point, false).unwrap());
+            let second = generation(&session.render().unwrap()).unwrap();
+            assert!(!session.secondary_press(first, point, false).unwrap());
+            assert!(session.secondary_press(second, point, false).unwrap());
+            session.render().unwrap();
+        } else {
+            use forma_preview::RayGesture;
+            assert!(session.press(first, 0, point, true).is_err());
+            let eye = [16.5 / 60. - 0.5, 0.5 - 17.5 / 60., 2.];
+            let dir = [0., 0., -1.];
+            let result = session
+                .world_gesture(first, eye, dir, RayGesture::ShiftPress)
+                .unwrap()
+                .unwrap();
+            session
+                .world_gesture(
+                    generation(&result).unwrap(),
+                    eye,
+                    dir,
+                    RayGesture::Secondary { shift: false },
+                )
+                .unwrap();
+        }
         let press = |button, shift| Input::Press {
             thumb_value: None,
             size: [20, 20],
@@ -301,30 +336,34 @@ fn hover_follows_the_pointer_across_relayout_and_clears_on_remount() {
 #[test]
 fn world_hover_rejects_pending_and_superseded_input() {
     let mut session = Workbench::new("World")
-        .interactive_world_panel(
+        .world(
             "panel",
             "Panel",
-            Profile::new(100, 50),
-            |_| Node::new("control").size(40, 20).on_click(()),
+            |_| {
+                forma_runtime::world::panel_with(
+                    forma_model::View::from_node(Node::new("control").size(40, 20).on_click(())),
+                    forma_runtime::world::PanelOptions::new().resolution([100, 50]),
+                )
+            },
             |_, _| Ok(()),
         )
         .into_session()
         .unwrap();
     let first = generation(&session.render().unwrap()).unwrap();
-    assert!(
-        session
-            .set_world_hover(first, Some(forma_preview::WorldHover::Control(0)))
-            .unwrap()
-            .is_some()
-    );
+    let hover = |s: &mut forma_preview::PreviewSession<Workbench>| {
+        s.world_gesture(
+            first,
+            [-0.4, 0.2, 2.],
+            [0., 0., -1.],
+            forma_preview::RayGesture::Hover,
+        )
+        .unwrap()
+    };
+    assert!(hover(&mut session).is_some());
     session.open(0).unwrap();
-    assert!(session.set_world_hover(first, None).is_err());
+    assert!(hover(&mut session).is_none());
     assert!(session.render().is_ok());
-    assert!(
-        session
-            .set_world_hover(first, Some(forma_preview::WorldHover::Control(0)))
-            .is_err()
-    );
+    assert!(hover(&mut session).is_none());
 }
 
 #[test]
@@ -437,4 +476,351 @@ fn a_scrolling_canvas_suspends_cursor_prediction_until_settled() {
     session.advance(150).unwrap();
     let settled: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
     assert_eq!(settled["frame"]["allowsCursorPrediction"], true);
+}
+
+#[test]
+fn world_inspector_scopes_repeated_panel_controls() {
+    use forma_model::View;
+    use forma_runtime::world;
+    let program = forma_runtime::Program::new(|| (), |_, ()| {}).world("shop", |_| {
+        let panel = || world::panel(View::from_node(Node::new("buy").size(48, 20).on_click(())));
+        world::group([world::item("minecraft:diamond"), panel(), panel()])
+    });
+    let mut session = Workbench::program("World", program)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let snapshot: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    let controls = snapshot["frame"]["semantics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["target"]["primary"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(controls.len(), 2);
+    let generation = snapshot["generation"].as_u64().unwrap() as u32;
+    for (i, control) in controls.iter().enumerate() {
+        assert_eq!(control["target"]["panel"], i);
+        assert_eq!(control["target"]["index"], 0);
+    }
+    assert!(session.dispatch(generation, 0).is_err());
+    assert!(session.dispatch_panel_for_test(generation, 2, 0).is_err());
+    session.dispatch_panel_for_test(generation, 1, 0).unwrap();
+    assert_ne!(controls[0]["key"], controls[1]["key"]);
+}
+
+#[test]
+fn moving_program_panel_keeps_its_pixels_until_a_new_publication() {
+    use forma_model::{Motion, View};
+    use forma_runtime::world;
+    let program =
+        forma_runtime::Program::new(|| false, |state, ()| *state = true).world("shop", |pressed| {
+            world::panel(View::from_node(
+                Node::new(if *pressed { "sold" } else { "buy" })
+                    .size(320, 180)
+                    .on_click(()),
+            ))
+            .motion_hit(world::MotionHit::Follow)
+            .animation(world::translate_by([0., 0., 0.5]).motion(Motion::ease_out_ms(200)))
+        });
+    let mut session = Workbench::program("World", program)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let before: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    session.advance(100).unwrap();
+    let moved: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    assert_ne!(
+        before["world"]["objects"][0]["position"],
+        moved["world"]["objects"][0]["position"]
+    );
+    assert_eq!(moved["damage"]["kind"], "none");
+    let ray = json!({"client":0, "connection":moved["connection"], "mount":moved["mount"],
+        "request":{"kind":"worldRay","generation":moved["generation"], "origin":[0,0,2],
+            "direction":[0,0,-1]}})
+    .to_string();
+    let after: Value = serde_json::from_str(&session.request(&ray).unwrap().unwrap()).unwrap();
+    assert!(target(&after, "panel-1/sold").is_some());
+    assert!(session.request(&ray).is_err());
+}
+
+#[test]
+fn spatial_probe_reports_the_published_hierarchy_without_activating_it() {
+    use forma_runtime::world;
+    let program =
+        forma_runtime::Program::new(|| false, |state, ()| *state = true).world("shop", |pressed| {
+            world::group([world::item(if *pressed { "sold" } else { "lamp" })
+                .position([0., 0., 0.5])
+                .on_press(())])
+        });
+    let mut session = Workbench::program("World", program)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let before: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    assert!(before.get("worldInspection").is_none());
+    let ray = json!({"client":0, "connection":before["connection"], "mount":before["mount"],
+        "request":{"kind":"worldRay","generation":before["generation"], "origin":[0,0,2],
+            "direction":[0,0,-1],"gesture":"inspect"}})
+    .to_string();
+    let after: Value = serde_json::from_str(&session.request(&ray).unwrap().unwrap()).unwrap();
+    let report = after["worldInspection"].as_str().unwrap();
+    for label in [
+        "Nodes 2",
+        "Hit #1",
+        "Input candidate #1",
+        "← #0",
+        "Local bounds",
+    ] {
+        assert!(report.contains(label), "{report}");
+    }
+    assert_eq!(after["world"]["objects"][0]["name"], "lamp");
+}
+
+#[test]
+fn world_ray_hits_current_object_and_respects_generation() {
+    use forma_runtime::world;
+    let program = forma_runtime::Program::new(|| false, |state, ()| *state = true)
+        .world("shop", |pressed| {
+            world::item(if *pressed { "after" } else { "before" }).on_press(())
+        });
+    let mut session = Workbench::program("World", program)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let before = session.render().unwrap();
+    let key = generation(&before).unwrap();
+    let snap: Value = serde_json::from_str(&before).unwrap();
+    assert_eq!(snap["world"]["objects"][0]["name"], "before");
+    assert!(session.world_ray(key, [0.; 3], [0.; 3]).is_err());
+    session.world_ray(key, [0., 0., 2.], [0., 0., -1.]).unwrap();
+    assert!(session.world_ray(key, [0., 0., 2.], [0., 0., -1.]).is_err());
+    let after: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    assert_eq!(after["world"]["objects"][0]["name"], "after");
+}
+
+#[test]
+fn model_catalog_survives_offline_bundle() {
+    use forma_assets::models::{Mesh, StaticModel};
+    let mut atlas = forma_assets::Atlas::default();
+    let model = StaticModel {
+        meshes: vec![Mesh::cuboid([0.; 3], [1.; 3], [[0., 0., 1., 1.]; 6])],
+        textures: vec![],
+    };
+    atlas.preview_model("shop:custom", Arc::new(model)).unwrap();
+    atlas.seal();
+    let bytes = forma_preview::PreviewBundle::encode(&atlas).unwrap();
+    let bundle = forma_preview::PreviewBundle::decode(&bytes).unwrap();
+    assert_eq!(bundle.models()["shop:custom"].meshes[0].indices.len(), 36);
+}
+
+#[test]
+fn spatial_panel_routes_secondary_and_rejects_stale_ray() {
+    use forma_model::View;
+    use forma_runtime::world;
+    let program =
+        forma_runtime::Program::new(|| false, |state, ()| *state = true).world("shop", |pressed| {
+            world::panel(View::from_node(
+                Node::new(if *pressed { "sold" } else { "buy" })
+                    .size(320, 180)
+                    .on_secondary(()),
+            ))
+        });
+    let mut session = Workbench::program("World", program)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let first: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    let ray = json!({"client":0, "connection":first["connection"], "mount":first["mount"],
+        "request":{"kind":"worldRay","generation":first["generation"], "origin":[0,0,2],
+            "direction":[0,0,-1],"gesture":{"secondary":{"shift":true}}}})
+    .to_string();
+    let next: Value = serde_json::from_str(&session.request(&ray).unwrap().unwrap()).unwrap();
+    assert!(target(&next, "panel-1/sold").is_some());
+    assert!(session.request(&ray).is_err());
+}
+
+#[test]
+fn world_pickup_is_local_and_secondary_cancels_before_drop() {
+    use forma_runtime::world;
+    let program =
+        forma_runtime::Program::new(|| false, |state, ()| *state = true).world("table", |placed| {
+            world::group([
+                world::item("piece").position([0., 0., 2.]).pickable(),
+                world::block(if *placed { "filled" } else { "empty" }).on_drop_with(|event| {
+                    assert!(event.source.is_some());
+                }),
+            ])
+        });
+    let mut session = Workbench::program("Table", program)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let mut frame: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    for (gesture, held, name) in [
+        (json!("press"), true, "empty"),
+        (json!({"secondary":{"shift":false}}), false, "empty"),
+        (json!("press"), true, "empty"),
+        (json!("press"), false, "filled"),
+    ] {
+        let ray = json!({"client":0,"connection":frame["connection"], "mount":frame["mount"],
+            "request":{"kind":"worldRay","generation":frame["generation"],"origin":[0,0,5],
+            "direction":[0,0,-1],"gesture":gesture}})
+        .to_string();
+        frame = serde_json::from_str(&session.request(&ray).unwrap().unwrap()).unwrap();
+        assert_eq!(frame["world"]["objects"][0]["captured"], held);
+        assert_eq!(frame["world"]["objects"][1]["name"], name);
+    }
+}
+
+#[test]
+fn world_panel_root_receives_only_unconsumed_primary_presses() {
+    use forma_model::View;
+    use forma_runtime::{Program, world};
+    for control in [false, true] {
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&messages);
+        let p = Program::new(
+            || (),
+            move |_, message| record.lock().unwrap().push(message),
+        )
+        .world("board", move |_| {
+            let view = if control {
+                View::from_node(Node::new("button").size(320, 180).on_click(1))
+            } else {
+                View::from("board")
+            };
+            world::panel(view).on_press(2)
+        });
+        let mut s = Workbench::program("World", p)
+            .unwrap()
+            .into_session()
+            .unwrap();
+        let key = generation(&s.render().unwrap()).unwrap();
+        s.world_ray(key, [0., 0., 2.], [0., 0., -1.]).unwrap();
+        s.render().unwrap();
+        assert_eq!(*messages.lock().unwrap(), [if control { 1 } else { 2 }]);
+    }
+}
+
+#[test]
+fn world_timer_uses_the_original_login_and_fires_once_without_a_page() {
+    use forma_runtime::{
+        Command, Effects, Program, UpdateContext, UpdateSource, WorldScope, world,
+    };
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&received);
+    let program: Program<(), bool> = Program::with_context(
+        || (),
+        move |_, scheduled, ctx| {
+            record.lock().unwrap().push(ctx);
+            if scheduled {
+                Effects::none()
+            } else {
+                Command::After(std::time::Duration::from_millis(100), true).into()
+            }
+        },
+    )
+    .world("board", |_| world::item("clock").on_press(false));
+    let mut s = Workbench::program("World", program)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let key = generation(&s.render().unwrap()).unwrap();
+    s.world_ray(key, [0., 0., 2.], [0., 0., -1.]).unwrap();
+    s.render().unwrap();
+    s.advance(99).unwrap();
+    s.render().unwrap();
+    assert_eq!(received.lock().unwrap().len(), 1);
+    s.advance(1).unwrap();
+    s.render().unwrap();
+    s.advance(200).unwrap();
+    let messages = received.lock().unwrap();
+    assert_eq!(messages.len(), 2);
+    let UpdateContext::Mounted {
+        viewer,
+        mount,
+        surface,
+        ..
+    } = &messages[0]
+    else {
+        panic!("missing initiating login")
+    };
+    assert_eq!(
+        messages[1],
+        UpdateContext::World {
+            scope: WorldScope::Personal(*viewer),
+            mount: *mount,
+            surface: surface.clone(),
+            source: UpdateSource::Timer
+        }
+    );
+}
+
+#[test]
+fn comparison_keeps_two_outputs_one_model_and_one_clock() {
+    use forma_runtime::world;
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&ticks);
+    let program = forma_runtime::Program::new(|| false, |state, ()| *state = !*state)
+        .world("shop", |pressed| {
+            world::item(if *pressed { "after" } else { "before" }).on_press(())
+        })
+        .screen("menu", |_| forma_model::View::from("menu"));
+    let mut session = Workbench::program("Compare", program)
+        .unwrap()
+        .players(2)
+        .on_tick(Duration::from_millis(50), move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        })
+        .into_session()
+        .unwrap();
+    let first: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    let request = |snapshot: &Value, event: Value| {
+        json!({
+        "client":0, "connection":snapshot["connection"], "mount":snapshot["mount"], "request":event
+    }).to_string()
+    };
+    let before: Value = serde_json::from_str(
+        &session
+            .request(&request(&first, json!({"kind":"compare","slot":1})))
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(before["comparison"], 1);
+    assert_eq!(before["peer"]["player"], 1);
+    assert_ne!(before["connection"], before["peer"]["connection"]);
+    assert_eq!(before["peer"]["world"]["objects"][0]["name"], "before");
+    assert!(session.compare(Some(0)).is_err());
+    let old = request(
+        &before,
+        json!({"kind":"worldRay", "generation":before["generation"], "origin":[0,0,2], "direction":[0,0,-1]}),
+    );
+    let after: Value = serde_json::from_str(&session.request(&old).unwrap().unwrap()).unwrap();
+    assert_eq!(after["world"]["objects"][0]["name"], "after");
+    assert_eq!(after["peer"]["world"]["objects"][0]["name"], "after");
+    session.advance(50).unwrap();
+    session.render().unwrap();
+    assert_eq!(ticks.load(Ordering::Relaxed), 1);
+    session.open(1).unwrap();
+    let menu: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    assert_eq!(menu["entry"], 1);
+    assert_eq!(menu["peer"]["entry"], 0);
+    session.switch_player(1).unwrap();
+    let swapped: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    assert_eq!(swapped["player"], 1);
+    assert_eq!(swapped["peer"]["entry"], 1);
+    assert_eq!(swapped["world"]["objects"][0]["name"], "after");
+    assert!(session.request(&old).is_err());
+    session.compare(None).unwrap();
+    let single: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    assert!(single.get("peer").is_none());
+    session.switch_player(0).unwrap();
+    let restored: Value = serde_json::from_str(&session.render().unwrap()).unwrap();
+    assert_eq!(restored["entry"], 1);
 }

@@ -31,11 +31,17 @@ pub(super) fn wake_delay<Action>(
             frame.next_interaction_change(),
             forma_render::motion::MotionPolicy::Tick,
         ),
-        PreviewSurface::WorldPanel(frame) => visual_delay(
-            frame.scrolling(),
-            frame.next_interaction_change(),
-            forma_render::motion::MotionPolicy::Economy,
-        ),
+        PreviewSurface::World(world) => world
+            .panels
+            .iter()
+            .filter_map(|(_, frame)| {
+                visual_delay(
+                    frame.scrolling(),
+                    frame.next_interaction_change(),
+                    forma_render::motion::MotionPolicy::Economy,
+                )
+            })
+            .min(),
         _ => None,
     };
     timing
@@ -98,6 +104,14 @@ impl<A: PreviewApp> PreviewSession<A> {
             .session()
             .filter(|_| sampling)
             .map(forma_runtime::Session::sample_requests);
+        if !self.rendering_peer {
+            if let Some(peer) = &mut self.companion {
+                peer.active.resume(&self.shared, self.visual_time);
+            }
+            self.active
+                .local
+                .prepare_visible(self.companion.as_mut().map(|c| &mut c.active.local));
+        }
         self.active.local.begin_frame();
         let result = self.publish(candidate.as_ref(), scrolled.as_ref(), pointer);
         self.active.local.end_frame(result.is_ok());
@@ -133,12 +147,19 @@ impl<A: PreviewApp> PreviewSession<A> {
                 }
                 session.remember_focus(key, frame.modal.as_deref(), &self.memory);
             }
-            Some(PreviewSurface::WorldPanel(frame)) => {
+            Some(PreviewSurface::World(world)) => {
                 if let Some(sample) = sample {
-                    session.publish(sample, frame.declared_scroll_regions(), None);
+                    let regions: Vec<_> = world
+                        .panels
+                        .iter()
+                        .flat_map(|(_, frame)| frame.declared_scroll_regions().iter().cloned())
+                        .collect();
+                    session.publish(sample, &regions, None);
                 } else {
-                    for (_, region) in frame.scroll_regions() {
-                        session.remember_retained(region);
+                    for (_, frame) in &world.panels {
+                        for (_, region) in frame.scroll_regions() {
+                            session.remember_retained(region);
+                        }
                     }
                 }
             }
@@ -209,8 +230,9 @@ impl<A: PreviewApp> PreviewSession<A> {
         if entry_changed {
             damage = Damage::Full;
         }
-        let world_hover = match (previous, &surface) {
-            (Some(PreviewSurface::WorldPanel(old)), PreviewSurface::WorldPanel(next)) => {
+        let same_panel = matches!((previous,&surface),(Some(PreviewSurface::World(old)),PreviewSurface::World(next)) if old.namespaces.get(old.selected)==next.namespaces.get(next.selected));
+        let world_hover = match (previous.and_then(PreviewSurface::panel), surface.panel()) {
+            (Some(old), Some(next)) if same_panel => {
                 self.world_hover.filter(|&hover| match hover {
                     crate::WorldHover::Control(index) => old
                         .target(index)
@@ -223,14 +245,12 @@ impl<A: PreviewApp> PreviewSession<A> {
                         .is_some_and(|(a, b)| a.regions == b.regions),
                 })
             }
-            (None, PreviewSurface::WorldPanel(next)) if restoring => {
-                self.active.hover.as_deref().and_then(|key| {
-                    next.targets()
-                        .iter()
-                        .find(|hit| hit.area.key.as_str() == key)
-                        .map(|hit| crate::WorldHover::Control(hit.id.0))
-                })
-            }
+            (None, Some(next)) if restoring => self.active.hover.as_deref().and_then(|key| {
+                next.targets()
+                    .iter()
+                    .find(|hit| hit.area.key.as_str() == key)
+                    .map(|hit| crate::WorldHover::Control(hit.id.0))
+            }),
             _ => None,
         };
         let old = match previous {
@@ -247,8 +267,10 @@ impl<A: PreviewApp> PreviewSession<A> {
                 (Some(PreviewSurface::Screen(prev)), PreviewSurface::Screen(next)) => {
                     prev.target(id).zip(next.target(id))
                 }
-                (Some(PreviewSurface::WorldPanel(prev)), PreviewSurface::WorldPanel(next)) => {
-                    prev.target(id).zip(next.target(id))
+                (Some(PreviewSurface::World(prev)), PreviewSurface::World(next)) if same_panel => {
+                    prev.active()
+                        .and_then(|p| p.target(id))
+                        .zip(next.active().and_then(|p| p.target(id)))
                 }
                 _ => None,
             }
@@ -309,26 +331,38 @@ impl<A: PreviewApp> PreviewSession<A> {
             }
             old.is_some_and(|prev| prev.same_input_map(next))
         } else {
-            if let (Some(PreviewSurface::WorldPanel(source)), PreviewSurface::WorldPanel(next)) =
+            if let (Some(PreviewSurface::World(source_world)), PreviewSurface::World(next_world)) =
                 (motion_source, &mut surface)
             {
-                next.keep_scroll(self.bundle.index(), source)
-                    .map_err(|e| e.to_string())?;
-                if source.scrolling() {
-                    next.advance_scroll(
-                        self.bundle.index(),
-                        source,
-                        self.visual_time,
-                        timing.reduced_motion,
-                    )
-                    .map_err(|e| e.to_string())?;
-                }
-                if scrolled.is_some() || source.scrolling() {
-                    damage = Damage::Full;
+                for (source, next) in next_world.predecessors(source_world) {
+                    next.keep_scroll(self.bundle.index(), source)
+                        .map_err(|e| e.to_string())?;
+                    if source.scrolling() {
+                        next.advance_scroll(
+                            self.bundle.index(),
+                            source,
+                            self.visual_time,
+                            timing.reduced_motion,
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
+                    if scrolled.is_some() || source.scrolling() {
+                        damage = Damage::Full;
+                    }
                 }
             }
             match (previous, &mut surface) {
-                (Some(PreviewSurface::WorldPanel(prev)), PreviewSurface::WorldPanel(next)) => {
+                (Some(PreviewSurface::World(prev)), PreviewSurface::World(next))
+                    if same_panel && prev.active().is_some() && next.active().is_some() =>
+                {
+                    let same = prev.namespaces == next.namespaces
+                        && prev
+                            .panels
+                            .iter()
+                            .zip(&next.panels)
+                            .all(|((_, a), (_, b))| a.same_input_map(b));
+                    let prev = prev.active().ok_or("missing panel")?;
+                    let next = next.active_mut().ok_or("missing panel")?;
                     if let Some(patched) = next
                         .with_interaction_from(
                             self.bundle.index(),
@@ -347,9 +381,13 @@ impl<A: PreviewApp> PreviewSession<A> {
                     {
                         damage = Damage::Full;
                     }
-                    prev.same_input_map(next)
+                    same
                 }
-                (None, PreviewSurface::WorldPanel(next)) if world_hover.is_some() => {
+                (Some(PreviewSurface::World(prev)), PreviewSurface::World(next)) => {
+                    prev.panels.is_empty() && next.panels.is_empty()
+                }
+                (None, PreviewSurface::World(next)) if world_hover.is_some() => {
+                    let next = next.active_mut().ok_or("missing panel")?;
                     if let Some(patched) = next
                         .with_interaction(
                             self.bundle.index(),
@@ -374,7 +412,11 @@ impl<A: PreviewApp> PreviewSession<A> {
                 _ => false,
             }
         };
-        if !same_map || bindings_changed {
+        let world_input = current.world_input();
+        if !same_map
+            || bindings_changed
+            || self.active.frame.as_ref().and_then(|f| f.world_input) != world_input
+        {
             revision.bump_interaction().map_err(|e| e.to_string())?;
         }
         revision.bump_visual().map_err(|e| e.to_string())?;
@@ -415,6 +457,7 @@ impl<A: PreviewApp> PreviewSession<A> {
             surface,
             window: self.window(),
             interaction_revision,
+            world_input,
             downloads: None,
             elapsed,
             locale,
@@ -442,6 +485,6 @@ impl<A: PreviewApp> PreviewSession<A> {
         self.next_delay = encoded.next_delay;
         self.wheel_chain = None;
         self.revision = encoded.revision;
-        Ok(encoded.json)
+        self.pair_snapshot(encoded.json)
     }
 }

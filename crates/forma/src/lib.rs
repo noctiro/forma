@@ -38,9 +38,9 @@
 //! let app = Program::new(|| false, update).screen("audio", view);
 //! app.validate()?;
 //! let mut store = app.store();
-//! let _ = store.update(&app, Msg::SetMuted(true));
+//! let _ = store.update(&app, Msg::SetMuted(true)).expect("model update");
 //! assert!(*store.model());
-//! let _ = store.update(&app, Msg::Reset);
+//! let _ = store.update(&app, Msg::Reset).expect("model update");
 //! assert!(!*store.model());
 //! # Ok::<(), EngineError>(())
 //! ```
@@ -89,9 +89,10 @@ pub use forma_model as model;
 pub use forma_post as post;
 #[cfg(feature = "preview")]
 pub use forma_preview as preview;
+pub use forma_projection as projection;
 pub use forma_render as render;
 pub use forma_runtime as runtime;
-pub use forma_scene as scene;
+pub use forma_runtime::{WorldView, world};
 pub use forma_vector as vector;
 pub use forma_widgets as widgets;
 

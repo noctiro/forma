@@ -8,7 +8,7 @@ mod runtime;
 use crate::PreviewEntry;
 use drawing::{DrawingBuilder, drawing, raw_drawing};
 use forma_assets::{Image, Mask, PixelRegistration, VectorSupport};
-use forma_model::{EngineError, FormValues, ImageRef, Input, NativeForm, Node, Profile};
+use forma_model::{EngineError, FormValues, ImageRef, Input, NativeForm, Node};
 use forma_render::{CustomLayout, Engine, HudPlacement, NativeDialogSpec, motion::Tracks};
 use std::{
     collections::BTreeMap,
@@ -17,8 +17,27 @@ use std::{
     time::Duration,
 };
 
+// Keep staged frames isolated while sharing unchanged entries across snapshots.
+#[derive(Default)]
+struct Worlds(Mutex<BTreeMap<usize, Arc<crate::world::Retained>>>);
+impl Clone for Worlds {
+    fn clone(&self) -> Self {
+        let entries = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self(Mutex::new(entries.clone()))
+    }
+}
+
 #[derive(Clone)]
 struct Snapshot {
+    mounts: Arc<Mounts>,
+    batch: Option<Arc<WorldBatch>>,
+    observer_theme: Option<Arc<Appearance>>,
+    observer_catalog: Option<&'static forma_i18n::Catalog>,
+    world_clock: Duration,
+    worlds: Worlds,
     client_locale: String,
     preference: forma_i18n::LocalePreference,
     sample_preferences: Option<forma_model::ThemePreferences>,
@@ -33,7 +52,22 @@ struct Snapshot {
 }
 
 impl Snapshot {
+    fn configure_observer(&mut self, registry: &Registry) {
+        self.observer_theme = registry.observer_theme.clone();
+        self.observer_catalog = registry.catalog;
+    }
+    fn direct_theme(&self) -> forma_model::Theme {
+        self.observer_theme
+            .as_ref()
+            .and_then(|f| f(self))
+            .unwrap_or_default()
+            .accessible(&forma_model::Accessibility {
+                reduced_motion: self.environment.reduced_motion,
+                ..Default::default()
+            })
+    }
     fn set_viewer(&mut self, viewer: forma_runtime::Viewer) {
+        self.worlds = Default::default();
         self.viewer = viewer;
         self.preferences.take();
         self.resolved.take();
@@ -49,6 +83,12 @@ impl Snapshot {
 
     fn new(store: impl Send + Sync + 'static) -> Self {
         Self {
+            mounts: Default::default(),
+            batch: None,
+            observer_theme: None,
+            observer_catalog: None,
+            world_clock: Duration::ZERO,
+            worlds: Default::default(),
             client_locale: String::new(),
             preference: Default::default(),
             sample_preferences: None,
@@ -166,7 +206,7 @@ enum EntryKind {
     Screen(DrawingBuilder),
     Hud(DrawingBuilder),
     NativeDialog(DialogBuilder),
-    WorldPanel(Profile, DrawingBuilder),
+    World(drawing::WorldBuilder),
     NativeForm(FormBuilder, FormSubmit),
 }
 
@@ -216,10 +256,10 @@ type Appearance = dyn Fn(&Snapshot) -> Option<forma_model::Theme> + Send + Sync;
 // Cloning a workbench starts a staged update. Only builder calls edit the registry.
 #[derive(Clone, Default)]
 struct Registry {
+    observer_theme: Option<Arc<Appearance>>,
     catalog: Option<&'static forma_i18n::Catalog>,
     samples: Vec<Snapshot>,
     viewport_samples: Vec<(String, Snapshot)>,
-    representative: bool,
     post_resources: Vec<forma_post::PostEffect>,
     theme_samples: Vec<(String, forma_model::ThemePreferences)>,
     cursor_style: Option<forma_model::CursorStyle>,
@@ -252,17 +292,52 @@ pub struct Workbench {
     registry: Arc<Registry>,
     initial: Snapshot,
     players: usize,
-    shared_panels: Arc<std::collections::BTreeSet<usize>>,
     smooth_preview: bool,
 }
 
 type PanelSessions = Arc<BTreeMap<usize, Arc<forma_runtime::Session>>>;
 
+trait WorldControl: std::any::Any + Send + Sync {
+    fn revoke(&self, viewer: forma_runtime::Viewer);
+    fn deadline(&self) -> Option<Duration>;
+    fn advance(&self, shared: &mut WorkbenchShared) -> Result<(), EngineError>;
+}
+type Mounts = Mutex<BTreeMap<usize, Arc<dyn WorldControl>>>;
+
+// Candidate frames may clone a login. Revoke only after the last owner drops,
+// without making the application or its caches keep a connection alive.
+struct WorldLogin {
+    viewer: forma_runtime::Viewer,
+    mounts: std::sync::OnceLock<std::sync::Weak<Mounts>>,
+}
+impl Drop for WorldLogin {
+    fn drop(&mut self) {
+        let Some(mounts) = self.mounts.get().and_then(std::sync::Weak::upgrade) else {
+            return;
+        };
+        let owners: Vec<_> = mounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for owner in owners {
+            owner.revoke(self.viewer);
+        }
+    }
+}
+
+struct WorldBatch {
+    observers: [Snapshot; 2],
+    prepared: std::sync::OnceLock<()>,
+}
+
 /// One model and one clock for the workbench, independent of player count.
 #[derive(Clone)]
 pub struct WorkbenchShared {
+    world_errors: BTreeMap<usize, String>,
+    mounts: Arc<Mounts>,
     store: Arc<dyn std::any::Any + Send + Sync>,
-    panels: PanelSessions,
     tick_times: Vec<(Duration, Duration)>,
     tick_clock: Duration,
 }
@@ -270,13 +345,11 @@ pub struct WorkbenchShared {
 /// Local navigation, pending callbacks and interaction state for one login.
 #[derive(Clone)]
 pub struct WorkbenchLocal {
+    login: Arc<WorldLogin>,
     initial_store: Arc<dyn std::any::Any + Send + Sync>,
-    // A shared clock step must not replace newer local scrolling with the same panel snapshot.
-    panel_source: std::sync::Weak<forma_runtime::Session>,
     registry: Arc<Registry>,
     state: Snapshot,
     scheduled: Arc<Mutex<forma_runtime::Timers<Scheduled>>>,
-    shared_panels: Arc<std::collections::BTreeSet<usize>>,
     closed: bool,
     revision: u64,
     active: usize,
@@ -304,11 +377,23 @@ impl Workbench {
             }),
             initial: Snapshot::new(()),
             players: 1,
-            shared_panels: Default::default(),
             smooth_preview: false,
         }
     }
 
+    /// Resolve the theme of direct world declarations for each login.
+    pub fn theme_for_viewer(
+        mut self,
+        select: impl Fn(forma_runtime::Viewer) -> forma_model::Theme + Send + Sync + 'static,
+    ) -> Self {
+        self.registry_mut().observer_theme = Some(Arc::new(move |s| Some(select(s.viewer))));
+        self
+    }
+    /// Negotiate the language of direct world views with each simulated client.
+    pub fn localization(mut self, catalog: &'static forma_i18n::Catalog) -> Self {
+        self.registry_mut().catalog = Some(catalog);
+        self
+    }
     /// Set the number of simulated player slots. Sessions are created on demand.
     pub fn players(mut self, count: usize) -> Self {
         self.players = count.max(1);
@@ -390,6 +475,35 @@ impl Workbench {
             Ok(())
         })
     }
+    /// Supply a mesh or a composition of meshes for an item model or block ID.
+    pub fn preview_model(
+        self,
+        id: impl Into<String>,
+        model: forma_assets::models::StaticModel,
+    ) -> Self {
+        let id = id.into();
+        let model = Arc::new(model);
+        self.configure_atlas(move |a| a.preview_model(id.clone(), Arc::clone(&model)))
+    }
+
+    /// Import a static GLB during native resource preparation.
+    #[cfg(all(feature = "build", not(target_arch = "wasm32")))]
+    pub fn preview_glb(self, id: impl Into<String>, path: impl Into<std::path::PathBuf>) -> Self {
+        let id = id.into();
+        let path = path.into();
+        self.configure_atlas(move |a| {
+            use std::io::Read;
+            let error =
+                |e: String| EngineError::Field(format!("model {id} ({}): {e}", path.display()));
+            let mut bytes = Vec::new();
+            std::fs::File::open(&path)
+                .and_then(|file| file.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes))
+                .map_err(|e| error(e.to_string()))?;
+            let model = forma_assets::models::StaticModel::from_glb(&bytes).map_err(error)?;
+            a.preview_model(id.clone(), Arc::new(model))
+        })
+    }
+
     /// Configure custom atlas assets before view compilation.
     pub fn configure_atlas(
         mut self,
@@ -576,48 +690,6 @@ impl Workbench {
             title,
             "Native dialogs",
             EntryKind::NativeDialog(builder),
-        )
-    }
-
-    /// Register a passive world panel (`PassiveNode`).
-    pub fn world_panel(
-        self,
-        id: impl Into<String>,
-        title: impl Into<String>,
-        profile: Profile,
-        builder: impl Fn(&crate::PreviewEnvironment) -> Node<Infallible> + Send + Sync + 'static,
-    ) -> Self {
-        let builder = raw_drawing(
-            move |env| Ok(builder(env)),
-            WorkbenchAction::from_infallible,
-        );
-        self.push_entry(
-            id,
-            title,
-            "World panels",
-            EntryKind::WorldPanel(profile, builder),
-        )
-    }
-
-    /// Register an interactive world panel with its own action type.
-    pub fn interactive_world_panel<A: Send + Sync + 'static>(
-        self,
-        id: impl Into<String>,
-        title: impl Into<String>,
-        profile: Profile,
-        builder: impl Fn(&crate::PreviewEnvironment) -> Node<A> + Send + Sync + 'static,
-        on_action: impl Fn(&mut ActionContext, &A) -> Result<(), String> + Send + Sync + 'static,
-    ) -> Self {
-        let handler: ActionHandler<A> = Arc::new(on_action);
-        let builder = raw_drawing(
-            move |env| Ok(builder(env)),
-            move |act| WorkbenchAction::bind(&handler, act),
-        );
-        self.push_entry(
-            id,
-            title,
-            "World panels",
-            EntryKind::WorldPanel(profile, builder),
         )
     }
 

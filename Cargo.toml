@@ -77,6 +77,9 @@ unused_result_ok = "deny"
 unwrap_used = "deny"
 
 [workspace.dependencies]
+forma-motion = { path = "crates/engine/motion" }
+forma-spatial = { path = "crates/engine/spatial" }
+glam = "0.25"
 forma-native-fonts = { path = "crates/native-fonts" }
 anyhow = "1.0.105"
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
@@ -92,6 +95,8 @@ js-sys = "0.3.107"
 leptos = { version = "0.8.23", default-features = false }
 miniz_oxide = "0.9.1"
 png = "0.18.1"
+gltf = { version = "1.4.1", default-features = false, features = ["utils"] }
+image = {version = "0.25", default-features = false, features = ["png", "jpeg"]}
 rustc-hash = "2.1.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -136,12 +141,13 @@ forma = { path = "crates/forma" }
 forma-widgets = { path = "crates/widgets" }
 forma-model = { path = "crates/engine/model" }
 forma-post = { path = "crates/engine/post" }
-forma-scene = { path = "crates/engine/scene" }
+forma-projection = { path = "crates/engine/projection" }
 forma-layout = { path = "crates/engine/layout", default-features = false }
 forma-assets = { path = "crates/engine/assets", default-features = false }
 forma-font-compiler = { path = "crates/engine/font-compiler" }
 forma-runtime = { path = "crates/engine/runtime" }
 forma-render = { path = "crates/engine/render" }
+forma-discovery = { path = "crates/engine/discovery" }
 forma-vector = { path = "crates/engine/vector", default-features = false }
 forma-preview = { path = "crates/preview" }
 forma-tools = { path = "crates/tools" }
@@ -169,7 +175,7 @@ opt-level = "s"
 package.forma-render.opt-level = 3
 package.forma-layout.opt-level = 3
 package.forma-model.opt-level = 3
-package.forma-scene.opt-level = 3
+package.forma-projection.opt-level = 3
 package.forma-font-compiler.opt-level = 3
 package.forma-assets.opt-level = 3
 package.forma-vector.opt-level = 3

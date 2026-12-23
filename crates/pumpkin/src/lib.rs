@@ -7,7 +7,7 @@
 //! 2. Call [`Forma::install`] in the load hook. Keep this client in plugin state.
 //! 3. Call [`Forma::program`] once per independent model. Reuse the [`ProgramHost`]
 //!    to reopen a player's settings or share one host for a public score.
-//! 4. Use [`Forma::open_page`], [`Forma::show_hud`] or [`Forma::place_world_panel`] to mount content.
+//! 4. Use [`Forma::open_page`], [`Forma::show_hud`] or [`Forma::place_world`] to mount content.
 //!    Choose [`LocalPack::OnRequest`] or explicitly call [`Forma::confirm_local`].
 //! 5. Release player state with [`Forma::on_leave`] and call [`Forma::shutdown`]
 //!    in the plugin unload hook.
@@ -29,12 +29,12 @@
 //!
 //! Mount handles are weak. Dropping a handle leaves its surface active. Call
 //! [`PageHandle::close`] to remove a screen or [`PageHandle::replace`] to
-//! present another one. [`HudHandle`] and [`WorldPanelHandle`] also support hiding.
+//! present another one. [`HudHandle`] and [`WorldHandle`] also support hiding.
 //!
 //! # Custom hosts
 //!
 //! Use [`Forma::program_with`] for typed external effects. For direct control,
-//! [`Page`], [`Hud`] and [`WorldPanel`] also accept owned nodes or content
+//! [`Page`] and [`Hud`] also accept owned nodes or content
 //! from [`State::bind`]. Their handlers receive [`EventContext`].
 mod api;
 mod declaration;
@@ -59,7 +59,7 @@ pub use ::forma;
 pub use ::forma::PassiveNode;
 pub use api::{
     EventContext, FormAction, Forma, Hud, HudHandle, NativeDialogPage, NativeFormPage, Page,
-    PageHandle, ScreenPage, WorldPanel, WorldPanelHandle,
+    PageHandle, ScreenPage, WorldHandle, WorldPlacement,
 };
 pub use error::Error;
 use error::report;
@@ -67,7 +67,7 @@ use forma_render::{CanvasFrame, GlyphIndex, NativeDialogFrame};
 use forma_runtime::Revision;
 use input::FormDialog;
 pub use lifecycle::Connection;
-use lifecycle::{HudId, Interaction, InteractionEvent, Key, PageId, WorldPanelId};
+use lifecycle::{HudId, Interaction, InteractionEvent, Key, PageId, WorldId};
 pub use package::{LocalPack, Package};
 pub use program::ProgramHost;
 use pumpkin::entity::player::Player;
@@ -76,14 +76,13 @@ pub use screen::compositor::DuringScreen;
 pub use state::{Binding, Content, State};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use transport::send_packet;
-pub use world::{Audience, Facing, PanelMotion, PanelPose};
+pub use world::{Audience, Facing};
 
 /// Application declarations plus Pumpkin clients, mounts and event handlers.
 pub mod prelude {
     pub use crate::{
         Audience, DuringScreen, Error, EventContext, Facing, FormAction, Forma, Hud, HudHandle,
-        LocalPack, Package, Page, PageHandle, PanelMotion, PanelPose, ProgramHost, State,
-        WorldPanel, WorldPanelHandle,
+        LocalPack, Package, Page, PageHandle, ProgramHost, State, WorldHandle, WorldPlacement,
     };
     pub use ::forma::prelude::*;
 }

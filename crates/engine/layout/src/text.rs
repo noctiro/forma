@@ -4,7 +4,7 @@ use cosmic_text::{
     Metrics, PhysicalGlyph, Shaping, SwashCache, SwashContent, Weight, Wrap, fontdb,
 };
 use forma_model::{DENSITY, EngineError, Rect, TextAlign, Typography};
-use forma_scene::{Constraint, Paragraph, PreparedLine, TextCatalog, TextKey};
+use forma_projection::{Constraint, Paragraph, PreparedLine, TextCatalog, TextKey};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 #[derive(Debug)]
 struct Line {

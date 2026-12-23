@@ -9,7 +9,7 @@ use forma_model::{
     ActionId, Align, Boundary, EngineError, Font, Gap, GridArea, Insets, Layout, Node, Paint,
     Position, Profile, Rect, RichText, Side, Size, Style, TrackLimit, Typography,
 };
-use forma_scene::Projection;
+use forma_projection::Projection;
 use std::cell::Cell;
 
 #[test]

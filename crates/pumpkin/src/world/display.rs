@@ -1,5 +1,7 @@
 //! Unregistered Pumpkin entities. Pairing them explicitly keeps private content
 //! out of the world's automatic chunk broadcasts and persistence.
+pub(crate) mod models;
+pub(crate) mod proxy;
 use super::{
     Facing, Options, Plane, Point,
     packet::{TextPacket, text_metadata},
@@ -20,22 +22,43 @@ use pumpkin::{
 use pumpkin_data::{entity::EntityType, packet::CURRENT_MC_VERSION};
 use pumpkin_protocol::java::client::play::CSetEntityMetadata;
 use pumpkin_util::math::vector3::Vector3;
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
 use uuid::Uuid;
 
-struct Tracked(TrackedEntity);
+struct Tracked(TrackedEntity, HashMap<Uuid, Weak<Player>>);
 
 impl Tracked {
     fn new(entity: Arc<dyn EntityBase>) -> Self {
         entity.get_entity().synched_data.clear_dirty();
-        Self(TrackedEntity::new(entity, 0, 1, false))
+        Self(TrackedEntity::new(entity, 0, 1, false), HashMap::new())
     }
-    fn pair(&self, player: &Arc<Player>, visible: bool) {
-        if visible != self.0.is_seen_by(&player.gameprofile.id) {
-            if visible {
-                self.0.add_pairing(player);
-            } else {
-                self.0.remove_player(player);
+    fn seen(&self, player: &Player) -> bool {
+        self.1
+            .get(&player.gameprofile.id)
+            .is_some_and(|login| std::ptr::eq(login.as_ptr(), player))
+    }
+    fn unpair(&mut self, player: &Player) {
+        if self.seen(player) {
+            self.1.remove(&player.gameprofile.id);
+            self.0.remove_player(player);
+        }
+    }
+    fn pair(&mut self, player: &Arc<Player>, visible: bool) {
+        if !visible {
+            self.unpair(player);
+        } else if !self.seen(player) {
+            // Pumpkin indexes by UUID but removal checks the login pointer.
+            // Retire the old pairing before sending a fresh spawn and metadata.
+            let id = player.gameprofile.id;
+            if let Some(old) = self.1.remove(&id).and_then(|login| login.upgrade()) {
+                self.0.remove_player(&old);
+            }
+            self.0.add_pairing(player);
+            if self.0.is_seen_by(&id) {
+                self.1.insert(id, Arc::downgrade(player));
             }
         }
     }
@@ -161,8 +184,8 @@ impl TextPlane {
         })
     }
 
-    fn pair(&self, player: &Arc<Player>) -> Result<(), Error> {
-        if !self.tracker.0.is_seen_by(&player.gameprofile.id) {
+    fn pair(&mut self, player: &Arc<Player>) -> Result<(), Error> {
+        if !self.tracker.seen(player) {
             self.tracker.pair(player, true);
             if let Err(error) = transport::send_with(player, |_| Ok(self.payload.bytes())) {
                 self.tracker.pair(player, false);
@@ -334,10 +357,10 @@ impl Display {
         for (depth, layer) in new_layers {
             self.layers[depth] = Some(layer);
         }
-        for layer in self.layers.iter().flatten() {
+        for layer in self.layers.iter_mut().flatten() {
             layer.pair(player)?;
         }
-        for hit in &self.interactions {
+        for hit in &mut self.interactions {
             hit.pair(player, interactive);
         }
         Ok(())
@@ -353,7 +376,7 @@ impl Display {
         marker: forma_render::WorldMarker,
     ) -> Result<(), Error> {
         let mut found = false;
-        self.focus.retain(|mark| {
+        self.focus.retain_mut(|mark| {
             let selected = mark.marker == marker;
             found |= selected;
             if !selected {
@@ -361,7 +384,7 @@ impl Display {
             }
             mark.display.tracker.0.has_viewers()
         });
-        if found && let Some(mark) = self.focus.iter().find(|mark| mark.marker == marker) {
+        if found && let Some(mark) = self.focus.iter_mut().find(|mark| mark.marker == marker) {
             return mark.display.pair(player);
         }
         {
@@ -373,7 +396,7 @@ impl Display {
                 plane.origin,
                 &EntityType::TEXT_DISPLAY,
             )?;
-            let display = TextPlane::new(
+            let mut display = TextPlane::new(
                 entity,
                 options,
                 plane,
@@ -388,27 +411,27 @@ impl Display {
         Ok(())
     }
     pub fn blur(&mut self, player: &Player) {
-        self.focus.retain(|mark| {
-            if !mark.display.tracker.0.is_seen_by(&player.gameprofile.id) {
+        self.focus.retain_mut(|mark| {
+            if !mark.display.tracker.seen(player) {
                 return true;
             }
-            mark.display.tracker.0.remove_player(player);
+            mark.display.tracker.unpair(player);
             mark.display.tracker.0.has_viewers()
         });
     }
     pub fn untrack(&mut self, player: &Player) {
         self.blur(player);
-        for hit in &self.interactions {
-            hit.0.remove_player(player);
+        for hit in &mut self.interactions {
+            hit.unpair(player);
         }
-        for layer in self.layers.iter().flatten() {
-            layer.tracker.0.remove_player(player);
+        for layer in self.layers.iter_mut().flatten() {
+            layer.tracker.unpair(player);
         }
     }
     pub fn owns(&self, player: &Player, id: i32) -> bool {
         self.interactions
             .iter()
-            .any(|hit| hit.0.entity_id == id && hit.0.is_seen_by(&player.gameprofile.id))
+            .any(|hit| hit.0.entity_id == id && hit.seen(player))
     }
 }
 fn pose(

@@ -13,12 +13,13 @@ workspace = true
 
 [features]
 default = []
-build = ["forma-post/build", "dep:base64", "dep:sha1", "forma-render/catalog", "forma-assets/pack"]
+build = ["forma-post/build", "dep:base64", "dep:sha1", "forma-discovery/build", "forma-assets/pack"]
 server = [
     "dep:sha1", "dep:base64", "dep:form_urlencoded", "dep:gloo-net", "dep:js-sys",
     "dep:leptos", "dep:tokio", "dep:wasm-bindgen-cli-support",
 ]
 wasm = [
+    "dep:js-sys",
     "dep:base64", "dep:futures-channel", "dep:futures-util", "dep:leptos",
     "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "serde_json/raw_value",
 ]
@@ -29,10 +30,11 @@ base64 = { workspace = true, optional = true }
 forma-assets.workspace = true
 forma-layout.workspace = true
 forma-render.workspace = true
+forma-discovery.workspace = true
 forma-runtime.workspace = true
 forma-model.workspace = true
 forma-post.workspace = true
-forma-scene.workspace = true
+forma-projection.workspace = true
 forma-vector.workspace = true
 miniz_oxide.workspace = true
 serde.workspace = true
@@ -47,6 +49,7 @@ tokio = { workspace = true, optional = true, features = ["io-util", "macros", "n
 wasm-bindgen-cli-support = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+glam.workspace = true
 futures-channel = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 gloo-net = { workspace = true, optional = true }
@@ -57,7 +60,7 @@ wasm-bindgen-futures = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = [
     "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam",
     "GainNode", "OscillatorNode", "OscillatorType",
-    "WebGlContextAttributes", "WebGl2RenderingContext", "WebGlFramebuffer", "WebGlProgram", "WebGlSampler",
+    "WebGlBuffer", "WebGlContextAttributes", "WebGl2RenderingContext", "WebGlFramebuffer", "WebGlProgram", "WebGlSampler",
     "WebGlShader", "WebGlTexture", "WebGlUniformLocation", "ResizeObserver",
     "CanvasRenderingContext2d", "DomRect", "DomTokenList", "EventSource",
     "HtmlAnchorElement", "HtmlCanvasElement", "HtmlDetailsElement",

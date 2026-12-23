@@ -16,7 +16,7 @@ use super::{
 use forma_assets::{Atlas, GlyphIndex};
 use forma_font_compiler::RecipeRecorder;
 use forma_model::{Bindings, EngineError, Node, Profile, RenderBudget};
-use forma_scene::Projection;
+use forma_projection::Projection;
 use std::sync::Arc;
 
 pub use forma_model::{CANVAS_HEIGHT, CANVAS_WIDTH};
@@ -34,9 +34,9 @@ pub struct CanvasFrame<Action> {
     budget: RenderBudget,
     routes: input::Shortcuts,
     targets: Arc<crate::bindings::Targets>,
-    boxes: Arc<[forma_scene::BoxInfo]>,
+    boxes: Arc<[forma_projection::BoxInfo]>,
     /// Labels, roles and model state for projected controls.
-    pub semantics: Arc<[forma_scene::Semantics]>,
+    pub semantics: Arc<[forma_projection::Semantics]>,
     /// Canvas motion settings used for focus and retained scrolling.
     pub motion: Arc<forma_model::MotionSettings>,
     /// Visual defaults for the canvas cursor.
@@ -293,7 +293,7 @@ impl<Action> CanvasFrame<Action> {
             cursor_style: Default::default(),
             order,
             bindings: Arc::new(bindings),
-            targets: crate::bindings::Targets::shared(forma_scene::ResolvedHits {
+            targets: crate::bindings::Targets::shared(forma_projection::ResolvedHits {
                 targets: projection.targets,
                 cursors: projection.cursors,
             }),
@@ -320,7 +320,7 @@ impl<Action> CanvasFrame<Action> {
         Ok(())
     }
     /// Return the current positions after retained transforms and scrolling.
-    pub fn layout_boxes(&self) -> std::borrow::Cow<'_, [forma_scene::BoxInfo]> {
+    pub fn layout_boxes(&self) -> std::borrow::Cow<'_, [forma_projection::BoxInfo]> {
         match &self.plan {
             Some(plan) => plan.layout_boxes(&self.boxes),
             None => std::borrow::Cow::Borrowed(&self.boxes),

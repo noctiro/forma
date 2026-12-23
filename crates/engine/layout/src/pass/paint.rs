@@ -3,7 +3,7 @@ use forma_model::{
     Align, Background, Corners, EngineError, Fill, FillRule, ImageSource, Paint, Path, Rect, Rgba,
     Style, Typography, VectorGraphic,
 };
-use forma_scene::{DrawOp, Primitive};
+use forma_projection::{DrawOp, Primitive};
 use std::sync::Arc;
 
 fn push_primitive(list: &mut Vec<Primitive>, node: usize, bounds: Rect, clip: Rect, op: DrawOp) {
@@ -311,8 +311,8 @@ impl Pass<'_, '_, '_> {
         view: &forma_model::Node,
         skin: &forma_model::Skin,
         [bounds, clip, parent_clip, origin, inner]: [Rect; 5],
-    ) -> Result<forma_scene::StatePaint, EngineError> {
-        let mut states = forma_scene::StatePaint {
+    ) -> Result<forma_projection::StatePaint, EngineError> {
+        let mut states = forma_projection::StatePaint {
             owner: skin.owner.clone(),
             transition: skin.transition,
 
@@ -355,7 +355,7 @@ impl Pass<'_, '_, '_> {
 }
 
 pub(crate) fn project_image(
-    out: &mut forma_scene::Projection,
+    out: &mut forma_projection::Projection,
     node: usize,
     mut bounds: Rect,
     clip: Rect,
@@ -422,7 +422,7 @@ pub(crate) fn project_image(
 pub(super) fn bake_group(
     items: &mut Vec<Primitive>,
     start: usize,
-    group: &Arc<forma_scene::PaintScope>,
+    group: &Arc<forma_projection::PaintScope>,
 ) -> Result<(), EngineError> {
     use forma_model::{FillRule, GroupEffect, VectorCommand};
     let run = &items[start..];

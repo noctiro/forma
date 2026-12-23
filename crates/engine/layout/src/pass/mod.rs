@@ -15,7 +15,7 @@ use forma_model::{
     ActionId, Availability, EngineError, Node, Overflow, Profile, Rect, Role, Shortcut, Style,
     ZLayer,
 };
-use forma_scene::{BoxInfo, LayoutSnapshot, PaintKind, Projection};
+use forma_projection::{BoxInfo, LayoutSnapshot, PaintKind, Projection};
 use hit::Input;
 pub use hit::{active_modal, reproject_hits, resolve_hits};
 use overlay::Deferred;
@@ -24,6 +24,33 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 impl Engine<'_> {
+    /// Resolve a single intrinsic axis without projecting any drawing or hits.
+    /// # Errors
+    /// Returns invalid constraints and text or custom measurement errors.
+    pub fn fit_axis(
+        &self,
+        root: &Node,
+        profile: Profile,
+        axis: forma_model::ScrollAxis,
+        min: u16,
+        max: u16,
+    ) -> Result<u16, EngineError> {
+        Self::validate_profile(profile)?;
+        if min == 0 || min > max || max > 4096 {
+            return Err(EngineError::Layout("invalid panel limits".into()));
+        }
+        let mut solver = Solver::new(self);
+        let length = match axis {
+            forma_model::ScrollAxis::Both => {
+                return Err(EngineError::Layout("fit one axis at a time".into()));
+            }
+            forma_model::ScrollAxis::Horizontal => solver.content_width(root, false)?,
+            forma_model::ScrollAxis::Vertical => {
+                solver.resolved_height(root, max.into(), profile.width.into())?
+            }
+        };
+        Ok(length.clamp(min.into(), max.into()) as u16)
+    }
     /// Measure and place a tree, then project drawing, semantics and input regions.
     ///
     /// # Errors
@@ -127,9 +154,15 @@ impl Engine<'_> {
     pub fn record_surface(
         &self,
         profile: Profile,
-        node: &forma_scene::SceneNode,
+        node: &forma_projection::SceneNode,
         appearance: forma_model::Appearance,
-    ) -> Result<(Vec<forma_scene::Primitive>, Option<forma_scene::StatePaint>), EngineError> {
+    ) -> Result<
+        (
+            Vec<forma_projection::Primitive>,
+            Option<forma_projection::StatePaint>,
+        ),
+        EngineError,
+    > {
         let style = node
             .style
             .as_deref()
@@ -176,7 +209,7 @@ impl Engine<'_> {
         clip: Rect,
         style: &Style,
         list: &forma_model::DisplayList,
-    ) -> Result<(Vec<forma_scene::Primitive>, Option<String>), EngineError> {
+    ) -> Result<(Vec<forma_projection::Primitive>, Option<String>), EngineError> {
         for source in list.0.iter().flat_map(|d| d.paint.image_sources()) {
             source.check(self.pixels)?;
         }
@@ -337,7 +370,7 @@ impl<'pass, 'tree, 'registry> Pass<'pass, 'tree, 'registry> {
         draws: &[forma_model::Draw],
         origin: Rect,
         clip: Rect,
-        scope: Option<&Arc<forma_scene::PaintScope>>,
+        scope: Option<&Arc<forma_projection::PaintScope>>,
         inherited: forma_model::PaintOptions,
     ) -> Result<(), EngineError> {
         for draw in draws {
@@ -388,7 +421,7 @@ impl<'pass, 'tree, 'registry> Pass<'pass, 'tree, 'registry> {
                 } else {
                     rect
                 };
-                let group = Arc::new(forma_scene::PaintScope {
+                let group = Arc::new(forma_projection::PaintScope {
                     parent: scope.cloned(),
                     effect: effect.clone(),
                     bounds,
@@ -565,7 +598,7 @@ impl<'pass, 'tree, 'registry> Pass<'pass, 'tree, 'registry> {
         if retained {
             let parent = context.retained;
             context.retained = layer;
-            self.result.layers.push(forma_scene::SceneNode {
+            self.result.layers.push(forma_projection::SceneNode {
                 key: self.result.layout.boxes[node].key.as_str().into(),
                 group: None,
                 node,
@@ -629,7 +662,7 @@ impl<'pass, 'tree, 'registry> Pass<'pass, 'tree, 'registry> {
                 self.finish_span(node, fixed, context.anchor);
                 if self.result.spans.len() == before {
                     let preload = self.result.preload.len();
-                    self.result.spans.push(forma_scene::PaintSpan {
+                    self.result.spans.push(forma_projection::PaintSpan {
                         node,
                         kind: fixed,
                         items: start..start,

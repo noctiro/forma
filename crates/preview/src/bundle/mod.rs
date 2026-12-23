@@ -2,6 +2,7 @@
 mod codec;
 
 use crate::PreviewError;
+use forma_assets::models::ModelCatalog;
 use forma_assets::{Atlas, Glyph, GlyphIndex, GlyphPlacement, Ink};
 use forma_model::EngineError;
 use std::sync::Arc;
@@ -49,6 +50,7 @@ pub(crate) struct Texture {
 /// Decoded glyph index and sample textures for offline or native rasterization.
 #[derive(Debug)]
 pub struct PreviewBundle {
+    pub(crate) models: Arc<ModelCatalog>,
     pub(crate) post: Arc<crate::post::Resources>,
     index: Arc<GlyphIndex>,
     textures: Vec<Texture>,
@@ -56,6 +58,11 @@ pub struct PreviewBundle {
 }
 
 impl PreviewBundle {
+    /// Public static meshes, keyed by model resource name.
+    pub fn models(&self) -> &ModelCatalog {
+        &self.models
+    }
+
     /// Stream the index and texture records into a compressed offline bundle.
     ///
     /// # Errors
@@ -110,7 +117,10 @@ impl PreviewBundle {
             .map_err(|_| EngineError::Unavailable("preview index size overflow"))?;
         encoder.write(&len.to_le_bytes())?;
         encoder.write(index)?;
-        let library = if post.is_empty() {
+        let library = if !atlas.preview_models().is_empty() {
+            serde_json::to_vec(&(post, atlas.preview_models()))
+                .map_err(|e| EngineError::Field(e.to_string()))?
+        } else if post.is_empty() {
             Vec::new()
         } else {
             serde_json::to_vec(post).map_err(|e| EngineError::Field(e.to_string()))?
@@ -172,7 +182,9 @@ impl PreviewBundle {
                 pixels,
             });
         }
-        Self::with_tiles(index, textures)
+        let mut bundle = Self::with_tiles(index, textures)?;
+        bundle.models = Arc::new(atlas.preview_models().clone());
+        Ok(bundle)
     }
 
     fn with_tiles(index: Arc<GlyphIndex>, textures: Vec<Texture>) -> Result<Self, PreviewError> {
@@ -200,6 +212,7 @@ impl PreviewBundle {
             textures,
             tiles,
             post: Arc::default(),
+            models: Arc::default(),
         })
     }
     /// Load a compressed bundle without retaining the raw archive.
@@ -260,11 +273,19 @@ impl PreviewBundle {
         let index = Arc::new(GlyphIndex::decode(&raw)?);
         drop(raw);
         let library = decoder.record()?;
-        let post = if library.is_empty() {
+        let (post, models): (crate::post::Resources, ModelCatalog) = if library.is_empty() {
             Default::default()
-        } else {
+        } else if library.first() == Some(&b'[') {
             serde_json::from_slice(&library).map_err(|_| PreviewError::InvalidBundle)?
+        } else {
+            (
+                serde_json::from_slice(&library).map_err(|_| PreviewError::InvalidBundle)?,
+                ModelCatalog::default(),
+            )
         };
+        for model in models.values() {
+            model.validate().map_err(|_| PreviewError::InvalidBundle)?;
+        }
         drop(library);
         let mut scratch = Vec::new();
         let ordered = index.ordered();
@@ -306,7 +327,9 @@ impl PreviewBundle {
             });
         }
         decoder.finish()?;
-        Ok(Self::with_tiles(index, textures)?.with_post(post))
+        let mut bundle = Self::with_tiles(index, textures)?.with_post(post);
+        bundle.models = Arc::new(models);
+        Ok(bundle)
     }
 
     /// Borrow the glyph and text index used to render this bundle.

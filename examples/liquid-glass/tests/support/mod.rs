@@ -40,6 +40,12 @@ pub fn click(
         .expect("missing control");
     let generation = serde_json::from_value(state["generation"].clone()).unwrap();
     let index = serde_json::from_value(node["target"]["index"].clone()).unwrap();
-    session.dispatch(generation, index).unwrap();
+    if let Some(panel) = node["target"]["panel"].as_u64() {
+        session
+            .dispatch_panel_for_test(generation, panel as usize, index)
+            .unwrap();
+    } else {
+        session.dispatch(generation, index).unwrap();
+    }
     render(session)
 }

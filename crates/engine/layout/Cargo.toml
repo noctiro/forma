@@ -20,5 +20,5 @@ unicode-bidi.workspace = true
 unicode-segmentation.workspace = true
 unicode-linebreak.workspace = true
 forma-model.workspace = true
-forma-scene.workspace = true
+forma-projection.workspace = true
 cosmic-text = { workspace = true, optional = true }

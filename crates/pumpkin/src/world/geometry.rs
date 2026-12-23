@@ -5,17 +5,7 @@ use forma_render::WorldPanelFrame;
 use pumpkin::entity::player::Player;
 use pumpkin_world::clip::{ClipBlock, ClipContext, ClipFluid};
 
-/// How a world panel is oriented relative to viewers.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Facing {
-    /// Use the configured rotation. Interactive panels require this mode.
-    #[default]
-    Fixed,
-    /// Rotate around the vertical axis to face the viewer.
-    Vertical,
-    /// Turn toward the viewer's camera on both axes.
-    Camera,
-}
+use forma_runtime::world::Facing;
 
 #[derive(Clone, Copy)]
 pub(super) struct Plane {
@@ -65,18 +55,27 @@ impl Plane {
         } else {
             f64::from(options.pitch).to_radians()
         };
-        let (sy, cy) = yaw.sin_cos();
-        let (sp, cp) = pitch.sin_cos();
-        let (y, w) = (-yaw * 0.5).sin_cos();
-        let (x, v) = (pitch * 0.5).sin_cos();
+        let pose = forma_runtime::world::Transform3::new(
+            [0.; 3],
+            [yaw.to_degrees(), pitch.to_degrees(), options.roll.into()],
+            1.,
+            [0.; 3],
+        )
+        .map_err(|_| Error::InvalidInput("invalid panel rotation"))?;
+        let axis = |v| {
+            let [x, y, z] = pose
+                .transform_point(v)
+                .map_err(|_| Error::InvalidInput("invalid panel orientation"))?;
+            Ok::<_, Error>(Point::new(x, y, z))
+        };
         Ok(Self {
             origin: p,
-            rotation: [w * x, y * v, -y * x, w * v].map(|f| f as f32),
+            rotation: pose.quaternion().map(|f| f as f32),
             unit,
             size: [options.width, h],
-            right: Point::new(cy, 0., sy),
-            up: Point::new(-sy * sp, cp, cy * sp),
-            normal: Point::new(-sy * cp, -sp, cy * cp),
+            right: axis([1., 0., 0.])?,
+            up: axis([0., 1., 0.])?,
+            normal: axis([0., 0., 1.])?,
         })
     }
     pub fn radius(&self) -> f64 {
@@ -193,7 +192,7 @@ impl Plane {
                     - f64::from(bounds.top) * self.unit
                     - (row as f64 + 0.5) * height;
                 let center = self.origin.add(&(self.right * dx)).add(&(self.up * dy));
-                let thickness = (height * self.up.y.abs()).max(0.05);
+                let thickness = (width * self.right.y.abs() + height * self.up.y.abs()).max(0.05);
                 let side = (width * self.right.x.abs() + height * self.up.x.abs())
                     .max(width * self.right.z.abs() + height * self.up.z.abs())
                     .max(0.05);

@@ -2,7 +2,7 @@ use super::Output;
 use crate::{GlyphRecipe, GlyphStream, Stamp, StampKind};
 use forma_assets::{GlyphIndex, RunFont, positioning};
 use forma_model::{EngineError, Profile, Rect};
-use forma_scene::native_metrics;
+use forma_projection::native_metrics;
 
 /// Combine ordered recipes with their offsets and clips into a HUD stream.
 ///

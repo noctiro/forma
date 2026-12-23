@@ -54,19 +54,13 @@ pub(super) struct Document {
     pub view: Arc<Declaration>,
     pub actions: Option<Arc<dyn Actions>>,
 }
-pub(super) type ViewerReader = Arc<
-    dyn Fn(crate::Connection, &forma_runtime::Session) -> Result<Document, Error> + Send + Sync,
->;
-type ViewerView<A> = Arc<
-    dyn Fn(crate::Connection, &forma_runtime::Session) -> Result<BoundView<A>, Error> + Send + Sync,
->;
 pub(super) type Reader = Arc<dyn Fn() -> Result<Document, Error> + Send + Sync>;
 pub(super) struct Feed {
     pub initial: Document,
     pub reader: Option<Reader>,
     pub subscription: Option<Subscription>,
 }
-fn bind<A: PartialEq + Send + Sync + 'static>(
+pub(super) fn bind<A: PartialEq + Send + Sync + 'static>(
     bound: BoundView<A>,
     handler: &Option<Handler<A>>,
 ) -> Result<Document, Error> {
@@ -94,7 +88,7 @@ fn bind<A: PartialEq + Send + Sync + 'static>(
         publication,
     })
 }
-fn feed<A: PartialEq + Send + Sync + 'static>(
+pub(super) fn feed<A: PartialEq + Send + Sync + 'static>(
     content: Content<A>,
     handler: Option<Handler<A>>,
     placement: Option<HudPlacement>,
@@ -146,8 +140,7 @@ pub(super) enum Surface {
         mode: DuringScreen,
         budget: RenderBudget,
     },
-    WorldPanel {
-        viewer: Option<ViewerReader>,
+    World {
         options: Options,
         profile: Profile,
     },
@@ -223,35 +216,51 @@ impl Hud {
     }
 }
 
-/// A shared panel of virtual displays, visible only to eligible viewers in range.
-/// It is never registered with the world or saved to a chunk.
+/// A typed spatial hierarchy mounted on a running server.
 #[must_use]
-pub struct WorldPanel<A = Infallible> {
-    content: Content<A>,
-    profile: Profile,
-    options: Options,
-    handler: Option<Handler<A>>,
-    viewer: Option<ViewerView<A>>,
-    explicit_input: bool,
+pub struct WorldPlacement {
+    pub(super) source: super::scene::Build,
+    pub(super) profile: Profile,
+    pub(super) options: Options,
 }
-impl<A> WorldPanel<A> {
+impl WorldPlacement {
+    /// Create a static declaration. For changing data use a ProgramHost.
+    /// # Errors
+    /// Reports invalid program declarations.
+    pub fn view<M: Send + 'static>(
+        world: &Arc<World>,
+        build: impl Fn() -> forma_runtime::WorldView<'static, M> + Send + Sync + 'static,
+        action: impl Fn(&EventContext<'_>, M) -> Result<(), Error> + Send + Sync + 'static,
+    ) -> Result<Self, Error> {
+        let program = forma_runtime::Program::<(), M, M>::new(
+            || (),
+            |_, message| forma_runtime::Command::External(message),
+        )
+        .world("world", |_| forma_runtime::world::group([]));
+        crate::ProgramHost::new(program, action)?.world_with("world", world, Some(Box::new(build)))
+    }
+
     /// Choose the tint of the focus corners and semantic badge.
     pub fn cursor_palette(mut self, palette: forma_model::CursorPalette) -> Self {
         self.options.cursor_palette = palette;
         self
     }
 
-    /// The position is the center of the panel. Angles follow Minecraft yaw and pitch.
-    pub fn new(world: &Arc<World>, position: Point, content: impl Into<Content<A>>) -> Self {
+    pub(crate) fn spatial(world: &Arc<World>, source: super::scene::Build) -> Self {
+        let position = Point::new(0., 0., 0.);
         Self {
-            content: content.into(),
+            source,
             profile: Profile::new(480, 240),
             options: Options {
+                gate: None,
+                sessions: Default::default(),
+                login: None,
+                roll: 0.,
                 opacity: 255,
                 interpolation: 0,
                 world: Arc::downgrade(world),
                 position,
-                width: 4.0,
+                width: 1.0,
                 yaw: 0.,
                 pitch: 0.,
                 facing: Facing::Fixed,
@@ -259,56 +268,25 @@ impl<A> WorldPanel<A> {
                 audience: Audience::All,
                 operators: Audience::All,
                 interactive: false,
-                personal: false,
-                scope: Default::default(),
                 motion: forma_render::motion::MotionPolicy::Economy,
                 cursor_palette: Default::default(),
                 reach: None,
                 shown: true,
             },
-            handler: None,
-            viewer: None,
-            explicit_input: false,
         }
-    }
-    pub(crate) fn viewer(
-        mut self,
-        personal: bool,
-        build: impl Fn(crate::Connection, &forma_runtime::Session) -> Result<BoundView<A>, Error>
-        + Send
-        + Sync
-        + 'static,
-    ) -> Self {
-        self.options.personal = personal;
-        self.viewer = Some(Arc::new(build));
-        self
-    }
-    /// Apply the same profile and input policy as a program declaration.
-    pub fn options(mut self, options: forma_runtime::WorldPanelOptions) -> Self {
-        self.profile = options.profile();
-        self.options.motion = options.motion_policy();
-        self.explicit_input = true;
-        self.options.interactive = options.scroll_scope().is_some();
-        self.options.scope = options.scroll_scope().unwrap_or_default();
-        self
-    }
-    /// Set the logical dimensions and transport budget together.
-    pub fn profile(mut self, profile: Profile) -> Self {
-        self.profile = profile;
-        self
-    }
-    /// Resize the logical panel while preserving its rendering budget.
-    pub fn size(mut self, width: u16, height: u16) -> Self {
-        self.profile = self.profile.size(width, height);
-        self
     }
     /// Set the panel's glyph and component size limits.
     pub fn budget(mut self, budget: RenderBudget) -> Self {
         self.profile.budget = budget;
         self
     }
-    /// Choose the physical width of the panel in world blocks.
-    pub fn width_blocks(mut self, width: f64) -> Self {
+    /// Add a world mount origin to the declared local panel offset.
+    pub fn position(mut self, [x, y, z]: [f64; 3]) -> Self {
+        self.options.position += Point::new(x, y, z);
+        self
+    }
+    /// Set blocks per local scene unit.
+    pub fn scale(mut self, width: f64) -> Self {
         self.options.width = width;
         self
     }
@@ -316,11 +294,6 @@ impl<A> WorldPanel<A> {
     pub fn rotation(mut self, yaw: f32, pitch: f32) -> Self {
         self.options.yaw = yaw;
         self.options.pitch = pitch;
-        self
-    }
-    /// Choose fixed orientation or viewer-relative rotation.
-    pub fn facing(mut self, facing: Facing) -> Self {
-        self.options.facing = facing;
         self
     }
     /// Set the viewing radius in blocks.
@@ -342,58 +315,5 @@ impl<A> WorldPanel<A> {
     pub fn interaction_distance(mut self, reach: f64) -> Self {
         self.options.reach = Some(reach);
         self
-    }
-    pub(crate) fn on_dispatch(mut self, callback: Handler<A>) -> Self {
-        self.handler = Some(callback);
-        self
-    }
-    /// Handle an accepted action with its player and logical input.
-    pub fn on_action(
-        mut self,
-        handler: impl Fn(&EventContext<'_>, &A) -> Result<(), Error> + Send + Sync + 'static,
-    ) -> Self {
-        self.handler = Some(super::wheel::direct(handler));
-        if !self.explicit_input {
-            self.options.interactive = true;
-        }
-        self
-    }
-}
-impl<A: PartialEq + Send + Sync + 'static> WorldPanel<A> {
-    pub(super) fn prepare(
-        mut self,
-        key: Key,
-        inbox: &Arc<Inbox>,
-    ) -> Result<(Surface, Feed), Error> {
-        // Validate after all builder overrides, including options applied to a program panel.
-        if self.options.personal {
-            if self.options.interactive && self.options.scope == forma_runtime::ScrollScope::Shared
-            {
-                return Err(Error::InvalidInput(
-                    "personal world panels require per-viewer scrolling",
-                ));
-            }
-            self.options.scope = forma_runtime::ScrollScope::PerViewer;
-        }
-        // Retained scrolling and hover hints work without an action table.
-        if !self.explicit_input && self.options.facing == Facing::Fixed {
-            self.options.interactive = true;
-        }
-        Ok((
-            Surface::WorldPanel {
-                viewer: self
-                    .viewer
-                    .filter(|_| self.options.scope == forma_runtime::ScrollScope::PerViewer)
-                    .map(|read| {
-                        let handler = self.handler.clone();
-                        Arc::new(move |user, session: &forma_runtime::Session| {
-                            bind(read(user, session)?, &handler)
-                        }) as ViewerReader
-                    }),
-                profile: self.profile,
-                options: self.options,
-            },
-            feed(self.content, self.handler, None, key, inbox)?,
-        ))
     }
 }

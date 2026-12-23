@@ -3,7 +3,7 @@ use forma_model::{
     ActionId, Availability, Cursor, CursorIcon, EngineError, HitBehavior, Node, Rect, Role, Shape,
     Shortcut,
 };
-use forma_scene::{
+use forma_projection::{
     CursorRegion, Hit, HitBox, HitRegions, HitSource, LayerState, Modal, ResolvedHits, Semantics,
     ShortcutRoute, ShortcutScope, SmolStr, TargetId,
 };
@@ -264,7 +264,7 @@ impl<'tree> Pass<'_, 'tree, '_> {
         Ok(())
     }
 
-    fn range_axis(&self, view: &Node, bounds: Rect) -> Option<Arc<forma_scene::RangeAxis>> {
+    fn range_axis(&self, view: &Node, bounds: Rect) -> Option<Arc<forma_projection::RangeAxis>> {
         if view.role != Role::Slider {
             return None;
         }
@@ -274,7 +274,7 @@ impl<'tree> Pass<'_, 'tree, '_> {
             .style
             .direction
             .is_some_and(forma_model::LayoutDirection::is_rtl);
-        let mut axis = forma_scene::RangeAxis {
+        let mut axis = forma_projection::RangeAxis {
             range: view.range?,
             rtl,
             origin: left,
@@ -420,7 +420,9 @@ impl<'tree> Pass<'_, 'tree, '_> {
     }
 }
 
-pub(super) fn resolve_initial(projection: &mut forma_scene::Projection) -> Result<(), EngineError> {
+pub(super) fn resolve_initial(
+    projection: &mut forma_projection::Projection,
+) -> Result<(), EngineError> {
     let modal = active_modal(&projection.modals, &projection.layer_states);
     projection.modal = modal.map(|item| item.key.clone());
     let resolved = resolve_projected(

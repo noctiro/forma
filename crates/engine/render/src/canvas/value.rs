@@ -4,7 +4,7 @@ use super::CanvasFrame;
 use crate::{DisplayList, FramePatch, GlyphRun, motion::Tracks};
 use forma_assets::{GlyphIndex, RunFont, positioning};
 use forma_model::{Node, ValuePaint, ValueShape};
-use forma_scene::BoxInfo;
+use forma_projection::BoxInfo;
 use std::{sync::Arc, time::Duration};
 
 fn terminal(mut node: &Node, boxes: &[BoxInfo]) -> Option<ValuePaint> {

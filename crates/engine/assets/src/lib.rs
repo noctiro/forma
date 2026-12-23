@@ -14,6 +14,7 @@ pub mod cursor;
 mod glyph;
 mod image;
 mod index;
+pub mod models;
 mod tiles;
 #[cfg(all(feature = "verify", not(target_arch = "wasm32")))]
 pub mod verify;
@@ -25,7 +26,7 @@ pub mod positioning;
 
 pub use atlas::{Atlas, GlyphTransaction, PackHash};
 pub use forma_model::DENSITY;
-pub use forma_scene::native_metrics::{FontFace, GlyphMetrics, NativeFonts, TextAdvance};
+pub use forma_projection::native_metrics::{FontFace, GlyphMetrics, NativeFonts, TextAdvance};
 pub use glyph::{Glyph, Ink, Mask};
 pub use image::{Image, PixelRegistration, PixelTarget};
 pub use index::{

@@ -25,6 +25,7 @@ impl WorkbenchLocal {
         match ctx.navigation {
             None => {
                 self.state.session = ctx.state.session;
+                self.state.worlds = ctx.state.worlds;
                 if !ctx.scheduled.is_empty() {
                     let mut queue = self.scheduled.lock().map_err(|_| "timer queue poisoned")?;
                     for (delay, action) in ctx.scheduled {
@@ -81,10 +82,10 @@ impl WorkbenchLocal {
         if entry >= self.registry.entries.len() {
             return Err(format!("unknown entry {entry}"));
         }
-        let world = matches!(self.registry.entries[entry].kind, EntryKind::WorldPanel(..));
+        let world = matches!(self.registry.entries[entry].kind, EntryKind::World(..));
         let leaving_world = matches!(
             self.registry.entries[self.active].kind,
-            EntryKind::WorldPanel(..)
+            EntryKind::World(..)
         );
         if !self.closed
             && self.registry.entries[entry].kind.is_page()
@@ -96,22 +97,11 @@ impl WorkbenchLocal {
         } else {
             self.history.close();
             if !self.closed && leaving_world {
-                let panels = if self.shared_panels.contains(&self.active) {
-                    &mut update.shared_mut().panels
-                } else {
-                    &mut self.panels
-                };
+                let panels = &mut self.panels;
                 Arc::make_mut(panels).insert(self.active, previous);
             }
         }
-        let next = if self.shared_panels.contains(&entry) {
-            update
-                .shared()
-                .panels
-                .get(&entry)
-                .cloned()
-                .unwrap_or_default()
-        } else if world {
+        let next = if world {
             Arc::make_mut(&mut self.panels)
                 .remove(&entry)
                 .unwrap_or_default()
@@ -125,6 +115,17 @@ impl WorkbenchLocal {
 
     // History restores only local view state. Timers and animation tracks never cross mounts.
     fn remount(&mut self, next: Option<(usize, Arc<Session>)>) {
+        let previous = self
+            .state
+            .worlds
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&self.active)
+            .cloned();
+        if let Some(world) = previous {
+            (world.cancel_capture)();
+        }
         // Release the previous mount's queue, including any drained capacity.
         self.scheduled = Default::default();
         self.elapsed = Duration::ZERO;
@@ -168,7 +169,7 @@ impl WorkbenchLocal {
             .get(self.active)
             .map(|entry| &entry.kind)
         {
-            Some(EntryKind::WorldPanel(..)) => self.registry.entries[self.active].world_motion,
+            Some(EntryKind::World(..)) => self.registry.entries[self.active].world_motion,
             Some(EntryKind::NativeDialog(..)) => MotionPolicy::NativeDialog,
             _ => MotionPolicy::Tick,
         }
@@ -194,6 +195,14 @@ impl WorkbenchLocal {
             .ok()
             .map(|state| Arc::clone(&state.tracks))
             .unwrap_or_default();
+        self.retarget_from(view, scope, &prev_tracks)
+    }
+    fn retarget_from<A>(
+        &self,
+        view: &mut Node<A>,
+        scope: &forma_render::motion::MotionLayout,
+        prev_tracks: &Tracks,
+    ) -> Result<(Tracks, Option<Duration>), EngineError> {
         let policy = self.motion_policy();
         let reduced = policy == MotionPolicy::Reduced;
         let plan = forma_render::motion::MotionPlan::new(view, scope);
@@ -275,8 +284,9 @@ impl PreviewApp for Workbench {
 
     fn create_shared(&self) -> WorkbenchShared {
         WorkbenchShared {
+            world_errors: Default::default(),
+            mounts: Default::default(),
             store: Arc::clone(&self.initial.store),
-            panels: Default::default(),
             tick_times: self
                 .registry
                 .tick_hooks
@@ -290,17 +300,20 @@ impl PreviewApp for Workbench {
     fn connect(&self, viewer: forma_runtime::Viewer) -> WorkbenchLocal {
         let mut state = self.initial.clone();
         state.set_viewer(viewer);
+        state.configure_observer(&self.registry);
         state.session = Arc::default();
         WorkbenchLocal {
+            login: Arc::new(super::WorldLogin {
+                viewer,
+                mounts: Default::default(),
+            }),
             initial_store: Arc::clone(&self.initial.store),
-            panel_source: Default::default(),
             registry: Arc::clone(&self.registry),
             state,
             scheduled: Default::default(),
             closed: false,
             revision: 0,
             active: 0,
-            shared_panels: Arc::clone(&self.shared_panels),
             panels: Default::default(),
             history: Default::default(),
             status: None,
@@ -328,6 +341,19 @@ impl PreviewApp for Workbench {
 
     fn advance_shared(&self, shared: &mut WorkbenchShared, delta: Duration) {
         shared.tick_clock = shared.tick_clock.saturating_add(delta);
+        let worlds: Vec<_> = shared
+            .mounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(&index, owner)| (index, Arc::clone(owner)))
+            .collect();
+        shared.world_errors.clear();
+        for (index, owner) in worlds {
+            if let Err(error) = owner.advance(shared) {
+                shared.world_errors.insert(index, error.to_string());
+            }
+        }
         for ((interval, hook), (due, last)) in
             self.registry.tick_hooks.iter().zip(&mut shared.tick_times)
         {
@@ -348,7 +374,16 @@ impl PreviewApp for Workbench {
     }
 
     fn shared_deadline(&self, shared: &WorkbenchShared) -> Option<Duration> {
-        shared.tick_times.iter().map(|(due, _)| *due).min()
+        let mounts = shared
+            .mounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        shared
+            .tick_times
+            .iter()
+            .map(|(due, _)| *due)
+            .chain(mounts.values().filter_map(|owner| owner.deadline()))
+            .min()
     }
 
     fn on_reset(&self) {
@@ -359,6 +394,35 @@ impl PreviewApp for Workbench {
 }
 
 impl PreviewState<Workbench> for WorkbenchLocal {
+    fn prepare_visible(&mut self, other: Option<&mut Self>) {
+        self.state.batch = None;
+        let Some(other) = other else {
+            return;
+        };
+        other.state.batch = None;
+        if self.active != other.active
+            || self.closed
+            || other.closed
+            || !matches!(
+                self.registry.entries[self.active].kind,
+                EntryKind::World(..)
+            )
+        {
+            return;
+        }
+        let mut observers = [self.state.clone(), other.state.clone()];
+        for observer in &mut observers {
+            observer.worlds = Default::default();
+        }
+        observers.sort_unstable_by_key(|o| o.viewer);
+        let batch = Arc::new(super::WorldBatch {
+            observers,
+            prepared: Default::default(),
+        });
+        self.state.batch = Some(Arc::clone(&batch));
+        other.state.batch = Some(batch);
+    }
+
     fn begin_frame(&self) {
         if let Ok(mut state) = self.motion.0.lock() {
             state.checkpoint = Some((Arc::clone(&state.tracks), state.next_motion));
@@ -400,15 +464,6 @@ impl PreviewState<Workbench> for WorkbenchLocal {
         let Some(c) = self.catalog() else {
             return Default::default();
         };
-        if self
-            .registry
-            .entries
-            .get(self.active)
-            .is_some_and(|e| matches!(e.kind, EntryKind::WorldPanel(..)))
-            && !self.registry.entries[self.active].personal
-        {
-            return c.default_locale();
-        }
         c.select(&self.state.preference, &self.state.client_locale)
     }
     fn client_locale(&self) -> forma_i18n::Localizer {
@@ -423,33 +478,19 @@ impl PreviewState<Workbench> for WorkbenchLocal {
         }
     }
     fn resume(&mut self, ctx: Context<'_>) {
+        self.login
+            .mounts
+            .get_or_init(|| Arc::downgrade(&ctx.shared().mounts));
+        self.state.mounts = Arc::clone(&ctx.shared().mounts);
+        self.state.world_clock = ctx.now;
         self.state.mount = ctx.window.mount;
         if !Arc::ptr_eq(&self.state.store, &ctx.shared().store) {
             self.state.set_store(Arc::clone(&ctx.shared().store));
             self.revision = self.revision.saturating_add(1);
         }
-        if !self.closed
-            && self.shared_panels.contains(&self.active)
-            && let Some(panel) = ctx.shared().panels.get(&self.active)
-            && !self.panel_source.ptr_eq(&Arc::downgrade(panel))
-        {
-            self.panel_source = Arc::downgrade(panel);
-            self.state.session = Arc::clone(panel);
-        }
     }
-
-    fn suspend(&mut self, ctx: &mut Update<'_>) {
-        if !self.closed
-            && self.shared_panels.contains(&self.active)
-            && !ctx
-                .shared()
-                .panels
-                .get(&self.active)
-                .is_some_and(|panel| Arc::ptr_eq(panel, &self.state.session))
-        {
-            Arc::make_mut(&mut ctx.shared_mut().panels)
-                .insert(self.active, Arc::clone(&self.state.session));
-        }
+    fn suspend(&mut self, _ctx: &mut Update<'_>) {
+        self.state.batch = None;
         // The application already owns this initial snapshot. Drop any later revision.
         self.state.set_store(Arc::clone(&self.initial_store));
     }
@@ -484,6 +525,9 @@ impl PreviewState<Workbench> for WorkbenchLocal {
         previous: Option<&PreviewSurface<WorkbenchAction>>,
         index: &GlyphIndex,
     ) -> Result<(PreviewSurface<WorkbenchAction>, Damage), EngineError> {
+        if let Some(error) = _ctx.shared().world_errors.get(&self.active) {
+            return Err(EngineError::Field(error.clone()));
+        }
         if self.closed {
             let frame = CanvasFrame::render(
                 &self.registry.engine(index.text()),
@@ -504,6 +548,7 @@ impl PreviewState<Workbench> for WorkbenchLocal {
                     view,
                     tracks: mut next_tracks,
                     next: playing,
+                    ..
                 } = view_fn(Draw::Live(
                     self,
                     &engine.with_resources(index.layers(), index.native_fonts()),
@@ -568,26 +613,97 @@ impl PreviewState<Workbench> for WorkbenchLocal {
                 self.commit_tracks(next_tracks, playing, events);
                 Ok((PreviewSurface::NativeDialog(frame), Damage::Full))
             }
-            EntryKind::WorldPanel(profile, view_fn) => {
-                let Drawing {
-                    view,
-                    tracks: mut next_tracks,
-                    next: playing,
-                } = view_fn(Draw::Live(
-                    self,
-                    &engine.with_resources(index.layers(), index.native_fonts()),
-                ))?;
+            EntryKind::World(view_fn) => {
+                let resources = engine.with_resources(index.layers(), index.native_fonts());
+                let panels = view_fn(Draw::Live(self, &resources))?;
+                let world = self
+                    .state
+                    .worlds
+                    .0
+                    .lock()
+                    .map_err(|_| EngineError::InvalidState("world cache unavailable"))?
+                    .get(&self.active)
+                    .cloned()
+                    .ok_or(EngineError::InvalidState("missing world publication"))?;
                 let mut events = Vec::new();
-                next_tracks.collect_events(view.tree(), self.elapsed, |id, outcome| {
-                    if let Some(action) = view.bindings().get(*id) {
-                        events.push((action.clone(), outcome));
+                let mut next = world.active.then_some(Duration::from_millis(16));
+                let palette = self.effective_cursor(self.appearance().as_ref()).palette;
+                if world.drawing.get().is_none() {
+                    let keys = world.slots.names.iter().map(String::as_str);
+                    let mut tracks = std::collections::HashMap::new();
+                    let mut pages = Vec::with_capacity(panels.len() + world.previous_pages.len());
+                    let mut stable = Vec::with_capacity(pages.capacity());
+                    let mut panels = panels.into_iter();
+                    for (i, key) in keys.enumerate() {
+                        if let Some(page) = world.previous_pages.get(&i) {
+                            pages.push(page.clone());
+                            stable.push(true);
+                            if let Some(previous) = world.previous_tracks.get(key) {
+                                tracks.insert(key.to_owned(), Arc::clone(previous));
+                            }
+                            continue;
+                        }
+                        let (size, mut panel) = panels
+                            .next()
+                            .ok_or(EngineError::InvalidState("missing panel document"))?;
+                        let event_start = events.len();
+                        let layout = forma_render::motion::MotionLayout::measure(
+                            &resources,
+                            panel.tree(),
+                            size,
+                        )?;
+                        let previous = world.previous_tracks.get(key).cloned().unwrap_or_default();
+                        let (mut motion, playing) =
+                            self.retarget_from(panel.tree_mut(), &layout, &previous)?;
+                        next = next.into_iter().chain(playing).min();
+                        motion.collect_events(panel.tree(), self.elapsed, |id, outcome| {
+                            if let Some(action) = panel.bindings().get(*id) {
+                                events.push((action.clone(), outcome));
+                            }
+                        });
+                        let mut frame = WorldPanelFrame::render(&engine, index, size, panel)?;
+                        frame.cursor_palette = palette;
+                        frame.bind_layout(index, &mut motion, self.elapsed)?;
+                        if motion.needs_layout() && motion.playing(self.elapsed) {
+                            next = next
+                                .into_iter()
+                                .chain(self.frame_interval(self.motion_policy()))
+                                .min();
+                        }
+                        stable.push(
+                            playing.is_none()
+                                && !motion.needs_layout()
+                                && !motion.retains_sample()
+                                && events.len() == event_start,
+                        );
+                        motion.settle(self.elapsed);
+                        tracks.insert(key.to_owned(), Arc::new(motion));
+                        pages.push(frame);
                     }
-                });
-                let mut frame = WorldPanelFrame::render(&engine, index, *profile, view)?;
-                frame.cursor_palette = self.effective_cursor(self.appearance().as_ref()).palette;
-                frame.bind_layout(index, &mut next_tracks, self.elapsed)?;
-                self.commit_tracks(next_tracks, playing, events);
-                Ok((PreviewSurface::WorldPanel(frame), Damage::Full))
+                    let _ = world.tracks.set(Arc::new(tracks));
+                    let _ = world.drawing.set(pages);
+                    let _ = world.reusable.set(stable);
+                } else {
+                    let _ = world.tracks.set(Arc::clone(&world.previous_tracks));
+                    let _ = world
+                        .reusable
+                        .set(vec![true; world.drawing.get().map_or(0, Vec::len)]);
+                }
+                let pages = world
+                    .drawing
+                    .get()
+                    .ok_or(EngineError::InvalidState("missing world drawing"))?;
+                let frame = crate::WorldFrame::from_slots(
+                    &world.slots,
+                    pages.clone(),
+                    world.selected.load(std::sync::atomic::Ordering::Relaxed),
+                )?;
+                let damage = match previous {
+                    Some(PreviewSurface::World(old)) => frame.damage_from(old),
+                    _ => Damage::Full,
+                };
+                self.commit_tracks(Tracks::default(), next, events);
+                Ok((PreviewSurface::World(frame), damage))
             }
             EntryKind::NativeForm(builder, _) => {
                 let form = builder(&self.state)?;
@@ -657,6 +773,7 @@ impl PreviewState<Workbench> for WorkbenchLocal {
         if self.closed {
             return;
         }
+        self.state.world_clock = self.state.world_clock.saturating_add(delta);
         self.elapsed = self.elapsed.saturating_add(delta);
         let due = self
             .scheduled
@@ -697,6 +814,45 @@ impl PreviewState<Workbench> for WorkbenchLocal {
             .map_or_else(Default::default, |select| select(&self.state))
     }
 
+    fn select_panel(&mut self, n: usize) {
+        if let Ok(m) = self.state.worlds.0.lock()
+            && let Some(w) = m.get(&self.active)
+        {
+            w.selected.store(n, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    fn world_input(&self) -> Option<forma_runtime::world::WorldInput> {
+        self.state
+            .worlds
+            .0
+            .lock()
+            .ok()?
+            .get(&self.active)
+            .map(|w| w.ticket)
+    }
+    fn world_scene(&self) -> Option<crate::WorldScene> {
+        self.shared_world_scene().map(|scene| (*scene).clone())
+    }
+    fn shared_world_scene(&self) -> Option<Arc<crate::WorldScene>> {
+        self.state
+            .worlds
+            .0
+            .lock()
+            .ok()?
+            .get(&self.active)
+            .map(|w| Arc::clone(&w.scene))
+    }
+    fn world_inspection(&self, ray: forma_runtime::world::Ray) -> Option<String> {
+        let inspect = Arc::clone(&self.state.worlds.0.lock().ok()?.get(&self.active)?.inspect);
+        inspect(ray)
+    }
+    fn world_target(
+        &self,
+        ray: forma_runtime::world::Ray,
+    ) -> Option<crate::WorldTarget<WorkbenchAction>> {
+        let pick = Arc::clone(&self.state.worlds.0.lock().ok()?.get(&self.active)?.pick);
+        pick(ray)
+    }
     fn timing(&self, ctx: Context<'_>) -> crate::PreviewTiming {
         let local_deadline = self
             .next_timer()
@@ -757,11 +913,16 @@ fn business_hooks_ignore_visual_and_background_wakes() {
 
 #[test]
 fn world_scroll_and_animation_use_the_same_reduced_policy() {
-    let mut app = Workbench::new("world").world_panel(
+    let mut app = Workbench::new("world").world(
         "page",
         "Page",
-        forma_model::Profile::new(120, 80),
-        |_| Node::new("root"),
+        |_| {
+            forma_runtime::world::panel_with(
+                forma_model::View::from_node(Node::new("root")),
+                forma_runtime::world::PanelOptions::new().resolution([120, 80]),
+            )
+        },
+        |_, (): ()| Ok(()),
     );
     app.registry_mut().entries[0].world_motion = MotionPolicy::Reduced;
     let reduced = |app: &Workbench, value| {
@@ -784,9 +945,17 @@ fn action_navigation_only_targets_pages_but_the_sidebar_can_inspect_any_entry() 
         .hud("status", "Status", Default::default(), |_| {
             Node::new("status")
         })
-        .world_panel("board", "Board", forma_model::Profile::new(120, 80), |_| {
-            Node::new("board")
-        });
+        .world(
+            "board",
+            "Board",
+            |_| {
+                forma_runtime::world::panel_with(
+                    forma_model::View::from_node(Node::new("board")),
+                    forma_runtime::world::PanelOptions::new().resolution([120, 80]),
+                )
+            },
+            |_, (): ()| Ok(()),
+        );
     let mut app = config.connect(config.initial.viewer);
     let mut update = config.test_update();
     for (index, id) in [(1, "status"), (2, "board")] {

@@ -67,13 +67,44 @@ pub(crate) enum Message {
     Control(Action),
 }
 
+pub(crate) fn panel(score: &Score, width: f64) -> forma::WorldView<'_, ()> {
+    use forma::{prelude::View, world};
+    world::panel_with(
+        View::compose(move |ctx| ctx.child(0, View::from_node(board(score, ctx.i18n)))),
+        world::PanelOptions::new()
+            .width(width)
+            .resolution([BOARD.0.into(), BOARD.1.into()]),
+    )
+}
+
+pub(crate) fn showroom(score: &Score) -> forma::WorldView<'_, ()> {
+    use forma::prelude::{Motion, world};
+    world::group([
+        panel(score, 1.8)
+            .key("north")
+            .position([-1.3, 0., 0.])
+            .rotation([-12., 0., 0.]),
+        panel(score, 1.8)
+            .key("south")
+            .position([1.3, 0., 0.])
+            .rotation([12., 0., 0.]),
+        world::block("minecraft:stone")
+            .key("plinth")
+            .scale(0.5)
+            .position([0., -0.55, 0.]),
+        world::item("minecraft:diamond")
+            .identity("prize")
+            .motion_hit(world::MotionHit::Follow)
+            .scale(0.48)
+            .animation(world::rotate_by([720., 0., 0.]).motion(Motion::ease_out_ms(8000)))
+            .on_press(()),
+    ])
+}
+
 /// The world panel, detail screen and overlay observe the same live score.
 #[cfg(all(feature = "plugin", not(target_arch = "wasm32")))]
 pub(crate) fn program() -> forma::runtime::Program<Score, Message> {
-    use forma::prelude::{
-        Command, Effects, Profile, Program, ScrollScope, SurfaceSpec, View, Visual,
-        WorldPanelOptions,
-    };
+    use forma::prelude::{Command, Effects, Program, SurfaceSpec, Visual};
     Program::with_model(Score::default, |score, msg, _| match msg {
         Message::Open => Effects::from(Command::OpenPage("match".into())),
         Message::Control(Action::Close) => Command::ClosePage.into(),
@@ -84,18 +115,8 @@ pub(crate) fn program() -> forma::runtime::Program<Score, Message> {
     })
     .theme(controls::shared_theme())
     .localization(&msg::CATALOG)
-    .world_panel_for_viewer(
-        "board",
-        WorldPanelOptions::interactive(Profile::new(BOARD.0, BOARD.1), ScrollScope::PerViewer),
-        |score, _| {
-            View::compose(move |ctx| {
-                ctx.child(
-                    0,
-                    View::from_node(board(score, ctx.i18n)).map(|()| Message::Open),
-                )
-            })
-        },
-    )
+    .world("board", |score| panel(score, 1.).map(|()| Message::Open))
+    .world("showroom", |score| showroom(score).map(|()| Message::Open))
     .screen("match", |score| {
         controls::view(*score, Scope::Shared).map(Message::Control)
     })
@@ -240,13 +261,14 @@ pub(crate) fn board(score: &Score, locale: Localizer) -> Node<()> {
                         (msg::point_limit(), 99),
                     ]
                     .map(|(name, value)| {
-                        Node::text(
-                            name.id(),
-                            format!("{}   {}", locale.text(name), locale.number(value)),
-                        )
-                        .font(Font::Native)
-                        .size(192, 24)
-                        .justify(Align::Center)
+                        let label = locale.text(name);
+                        Node::text(name.id(), format!("{label}   {}", locale.number(value)))
+                            .typography(Typography {
+                                font: Font::baked_charset(format!("{label} 0123456789")),
+                                ..font(16)
+                            })
+                            .size(192, 24)
+                            .justify(Align::Center)
                     }),
                 ),
         )
@@ -268,11 +290,57 @@ pub(crate) fn board(score: &Score, locale: Localizer) -> Node<()> {
     node
 }
 
+/// An original faceted gem for the offline and live showroom.
+#[cfg(feature = "build")]
+fn prize_model() -> forma::assets::models::StaticModel {
+    use forma::assets::models::{Alpha, Mesh, StaticModel};
+    let mut gem = Mesh {
+        vertices: Vec::new(),
+        indices: Vec::new(),
+        color: [0.14, 0.96, 0.9, 1.],
+        texture: None,
+        double_sided: true,
+        alpha: Alpha::Opaque,
+    };
+    let ring = |i: u16| {
+        let (s, c) = (f32::from(i) * std::f32::consts::FRAC_PI_4).sin_cos();
+        [0.51 * c, 0.1, 0.51 * s]
+    };
+    for i in 0..8 {
+        let a = ring(i);
+        let b = ring(i + 1);
+        for (tip, y) in [(0.45, 0.8), (-0.55, -0.65)] {
+            let normal = [a[0] + b[0], y, a[2] + b[2]];
+            for [x, y, z] in [a, b, [0., tip, 0.]] {
+                gem.indices.push(gem.vertices.len() as u32);
+                gem.vertices
+                    .push([x, y, z, normal[0], normal[1], normal[2], 0., 0.]);
+            }
+        }
+    }
+    StaticModel {
+        meshes: vec![gem],
+        textures: vec![],
+    }
+}
+
 #[cfg(feature = "build")]
 pub(crate) fn register(
     engine: &forma::render::Engine<'_>,
     atlas: &mut forma::render::Atlas,
 ) -> Result<(), forma::model::EngineError> {
+    use forma::assets::models::{Mesh, StaticModel};
+    use std::sync::Arc;
+    let mut stone = Mesh::cuboid([0.; 3], [1.; 3], [[0., 0., 1., 1.]; 6]);
+    stone.color = [0.48, 0.54, 0.62, 1.];
+    atlas.preview_model(
+        "minecraft:stone",
+        Arc::new(StaticModel {
+            meshes: vec![stone],
+            textures: vec![],
+        }),
+    )?;
+    atlas.preview_model("minecraft:diamond", Arc::new(prize_model()))?;
     atlas.register_layer(
         &PANEL,
         engine.compile_layer(&PANEL, panel_art(), atlas.index())?,

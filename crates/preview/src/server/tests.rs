@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::Workbench;
-use forma_model::{DENSITY, Node, Profile};
+use forma_model::{DENSITY, Node};
 use serde_json::json;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -125,10 +125,20 @@ async fn only_the_owner_can_release_a_press_across_a_peer_update()
 
 #[tokio::test]
 async fn workbench_routes_share_rendered_state_and_encode_world_pixels() {
-    let app =
-        Workbench::new("Preview").world_panel("board", "Board", Profile::new(120, 80), |_| {
-            Node::stack("board").child(Node::new("tile").at(20, 30).size(60, 24).bg_rgb(0x203040))
-        });
+    let app = Workbench::new("Preview").world(
+        "board",
+        "Board",
+        |_| {
+            forma_runtime::world::panel_with(
+                forma_model::View::from_node(
+                    Node::stack("board")
+                        .child(Node::new("tile").at(20, 30).size(60, 24).bg_rgb(0x203040)),
+                ),
+                forma_runtime::world::PanelOptions::new().resolution([120, 80]),
+            )
+        },
+        |_, (): ()| Ok(()),
+    );
     let session = app.into_session().unwrap();
     let local_info = session.describe::<String>();
     let (session, _worker) = Server::start(session, test_page());

@@ -1,7 +1,7 @@
 //! Typed surface declarations.
 use super::{Session, Viewer};
 use forma_model::{
-    Binding, Capabilities, EngineError, FormValues, NativeForm, Profile, Resolved, Theme, View,
+    Binding, Capabilities, EngineError, FormValues, NativeForm, Resolved, Theme, View,
 };
 use forma_render::HudPlacement;
 use std::{fmt, sync::Arc};
@@ -59,65 +59,6 @@ impl SurfaceSpec {
     }
 }
 
-/// Who shares the viewport of a fixed panel.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum ScrollScope {
-    /// Every viewer sees the same scroll position.
-    #[default]
-    Shared,
-    /// Each connection keeps an independent position.
-    PerViewer,
-}
-
-/// Logical size and input policy of a world panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorldPanelOptions {
-    profile: Profile,
-    scroll: Option<ScrollScope>,
-    policy: forma_render::motion::MotionPolicy,
-}
-impl WorldPanelOptions {
-    /// A fixed panel with pointer input, hints and scrolling.
-    pub const fn interactive(profile: Profile, scope: ScrollScope) -> Self {
-        Self {
-            profile,
-            policy: forma_render::motion::MotionPolicy::Economy,
-            scroll: Some(scope),
-        }
-    }
-    /// Passive content, also valid on camera-facing displays.
-    pub const fn read_only(profile: Profile) -> Self {
-        Self {
-            profile,
-            policy: forma_render::motion::MotionPolicy::Economy,
-            scroll: None,
-        }
-    }
-    /// Choose the visual sampling cadence independently of input.
-    #[must_use]
-    pub const fn motion(mut self, policy: forma_render::motion::MotionPolicy) -> Self {
-        self.policy = policy;
-        self
-    }
-    /// Effective visual sampling policy.
-    pub const fn motion_policy(self) -> forma_render::motion::MotionPolicy {
-        self.policy
-    }
-    /// Logical resolution and drawing budget.
-    pub const fn profile(self) -> Profile {
-        self.profile
-    }
-    /// None for a read-only panel.
-    pub const fn scroll_scope(self) -> Option<ScrollScope> {
-        self.scroll
-    }
-}
-impl From<Profile> for WorldPanelOptions {
-    fn from(profile: Profile) -> Self {
-        Self::interactive(profile, ScrollScope::Shared)
-    }
-}
-
 pub use forma_model::NativeDialogMode;
 
 /// The transport required to present this surface.
@@ -127,8 +68,8 @@ pub enum SurfaceKind {
     Screen,
     /// A passive HUD with viewport-relative placement.
     Hud(HudPlacement),
-    /// A panel in the world with a fixed logical drawing area.
-    WorldPanel(WorldPanelOptions),
+    /// A spatial hierarchy with embedded views.
+    World,
     /// A native dialog with primary actions.
     NativeDialog(NativeDialogMode),
     /// Native fields with submit and cancel callbacks.
@@ -148,10 +89,7 @@ impl SurfaceKind {
     pub const fn capabilities(&self) -> Capabilities {
         match self {
             Self::Screen => Capabilities::SCREEN,
-            Self::WorldPanel(o) if o.scroll_scope().is_none() => {
-                Capabilities::READ_ONLY_WORLD_PANEL
-            }
-            Self::WorldPanel(_) => Capabilities::WORLD_PANEL,
+            Self::World => Capabilities::WORLD_PANEL,
             Self::Hud(_) => Capabilities::HUD,
             Self::NativeDialog(NativeDialogMode::Snapshot) => Capabilities::NATIVE_DIALOG,
             Self::NativeDialog(NativeDialogMode::Live { exit: _ }) => {
@@ -162,11 +100,13 @@ impl SurfaceKind {
     }
 }
 
+type WorldBuilder<S, M> = dyn for<'a> Fn(&'a S) -> crate::WorldView<'a, M> + Send + Sync;
 type Build<S, M> = dyn for<'a> Fn(&'a S) -> View<'a, M> + Send + Sync;
 type PersonalView<S, M> = dyn for<'a> Fn(&'a S, Viewer) -> View<'a, M> + Send + Sync;
 type FormBuilder<S> = dyn Fn(&S, forma_i18n::Localizer) -> NativeForm + Send + Sync;
 type PersonalForm<S> = dyn Fn(&S, Viewer, forma_i18n::Localizer) -> NativeForm + Send + Sync;
 enum Body<S, M> {
+    World(Arc<WorldBuilder<S, M>>, Option<crate::world::Dependency<S>>),
     View(Arc<Build<S, M>>),
     Personal(Arc<PersonalView<S, M>>),
     PersonalForm(
@@ -186,6 +126,29 @@ pub struct Surface<S, M> {
     effects: Option<Box<crate::screen::EffectSelection<S>>>,
 }
 impl<S, M: 'static> Surface<S, M> {
+    pub(crate) fn world(spec: crate::world::WorldSpec<S>, build: Arc<WorldBuilder<S, M>>) -> Self {
+        Self {
+            spec: spec.spec,
+            kind: SurfaceKind::World,
+            effects: None,
+            body: Body::World(build, spec.dependency),
+        }
+    }
+    pub(crate) fn world_dependency(&self, model: &S) -> Option<crate::world::ScopeKey> {
+        match &self.body {
+            Body::World(_, Some(key)) => Some(key(model)),
+            _ => None,
+        }
+    }
+    /// Build a world for immediate batch resolution.
+    /// # Errors
+    /// Rejects non-world surfaces.
+    pub fn world_view<'a>(&self, model: &'a S) -> Result<crate::WorldView<'a, M>, EngineError> {
+        match &self.body {
+            Body::World(build, _) => Ok(build(model)),
+            _ => Err(EngineError::InvalidState("expected a world surface")),
+        }
+    }
     pub(crate) fn personal(
         spec: SurfaceSpec,
         kind: SurfaceKind,
@@ -331,12 +294,23 @@ impl<S, M: 'static> Surface<S, M> {
     ) -> Result<forma_model::Node<Binding<M>>, EngineError> {
         let view = match &self.body {
             Body::View(build) => build(model),
+            Body::World(..) => return Err(EngineError::InvalidState("use world_view for a world")),
             Body::Personal(build) => build(
                 model,
                 viewer.ok_or(EngineError::InvalidState("personal view requires a viewer"))?,
             ),
             _ => return Err(EngineError::InvalidState("use fields for a native form")),
         };
+        self.finish(view, theme, session, locale)
+    }
+
+    fn finish(
+        &self,
+        view: View<'_, M>,
+        theme: &Theme,
+        session: &Session,
+        locale: Option<forma_i18n::Localizer>,
+    ) -> Result<forma_model::Node<Binding<M>>, EngineError> {
         let view = if let Some(locale) = locale {
             view.localized(locale)
         } else {

@@ -1,8 +1,8 @@
 use crate::positioning::Material;
 use crate::{GLYPH_START, Glyph, GlyphPlacement, Ink, LIMIT, MaterialId, VectorSupport};
 use forma_model::{EngineError, Rect};
-use forma_scene::native_metrics::TEXT_FORMAT;
-use forma_scene::{Paragraph, TextCatalog, TextKey};
+use forma_projection::native_metrics::TEXT_FORMAT;
+use forma_projection::{Paragraph, TextCatalog, TextKey};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::collections::BTreeMap;
@@ -235,7 +235,7 @@ pub struct GlyphIndex {
     pub(super) retained_images: usize,
     pub(super) resources: Resources,
     pub(super) native_fonts: crate::NativeFonts,
-    pub(super) layers: forma_scene::StaticLayers,
+    pub(super) layers: forma_projection::StaticLayers,
     pub(super) samples: Vec<Sample>,
     pub(super) materials: Vec<Material>,
     pub(super) values: Vec<forma_model::ValuePaint>,
@@ -258,7 +258,7 @@ struct File {
     #[serde(deserialize_with = "crate::NativeFonts::deserialize")]
     native_fonts: crate::NativeFonts,
     #[serde(default)]
-    layers: Vec<(String, forma_scene::StaticLayer)>,
+    layers: Vec<(String, forma_projection::StaticLayer)>,
     samples: Vec<SampleRecord>,
     version: u8,
     material_format: String,
@@ -282,7 +282,7 @@ struct FileRef<'a> {
     resources: &'a Resources,
     native_fonts: &'a crate::NativeFonts,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    layers: Vec<(&'a str, &'a forma_scene::StaticLayer)>,
+    layers: Vec<(&'a str, &'a forma_projection::StaticLayer)>,
     samples: Vec<(usize, bool, Runs<'a>)>,
     version: u8,
     material_format: &'static str,
@@ -327,10 +327,10 @@ impl forma_model::PixelCatalog for GlyphIndex {
 impl GlyphIndex {
     pub(super) fn validate_layer(
         &self,
-        layer: &forma_scene::StaticLayer,
+        layer: &forma_projection::StaticLayer,
     ) -> Result<(), EngineError> {
         for (_, op) in layer.commands() {
-            if let forma_scene::DrawOp::Image { image, .. } = op {
+            if let forma_projection::DrawOp::Image { image, .. } = op {
                 self.resource(image)?;
             }
         }
@@ -424,7 +424,7 @@ impl GlyphIndex {
         &self.native_fonts
     }
     /// Precomputed display lists, shared across all placements.
-    pub fn layers(&self) -> &forma_scene::StaticLayers {
+    pub fn layers(&self) -> &forma_projection::StaticLayers {
         &self.layers
     }
 
@@ -827,7 +827,7 @@ mod tests {
     #[test]
     fn index_rejects_unknown_fields_inside_render_records() {
         use forma_model::{Font, Typography};
-        use forma_scene::{Constraint, PreparedLine};
+        use forma_projection::{Constraint, PreparedLine};
 
         let key = TextKey(
             "Hi".into(),

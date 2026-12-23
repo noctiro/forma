@@ -12,7 +12,7 @@ The [MPL 2.0](LICENSE) covers Forma source files. Keep the notices and licenses 
 | DejaVu Sans subset | Arabic text in the localization example | [DejaVu font license and credits](examples/localization/fonts/LICENSE.txt) · [DejaVu](https://dejavu-fonts.github.io/) |
 | Unicode CLDR data via ICU 78.3 | Locale profiles compiled into message catalogs | [Unicode License v3](crates/engine/i18n-macros/UNICODE-LICENSE.txt) · [CLDR](https://cldr.unicode.org/) · [Maintenance notes](docs/development.md#locale-profiles) |
 
-The [native font metrics](crates/engine/scene/src/native-26.4.bin) record measured advance widths for Minecraft Java Edition 26.4. The [importer](crates/native-fonts/) reads a local game installation. Keep the client JAR and downloaded game assets out of releases. The [Demo illustrations](examples/demo/art/README.md) were generated with ImageGen.
+The [native font metrics](crates/engine/projection/src/native-26.4.bin) record measured advance widths for Minecraft Java Edition 26.4. The [importer](crates/native-fonts/) reads a local game installation. Keep the client JAR and downloaded game assets out of releases. The [Demo illustrations](examples/demo/art/README.md) were generated with ImageGen.
 
 ## Redistributing builds
 

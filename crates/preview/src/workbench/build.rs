@@ -1,153 +1,46 @@
 //! Compile resources and verify registered views against a decoded index.
 use super::{EntryKind, Workbench, drawing::Draw};
 use forma_assets::GlyphIndex;
+pub use forma_discovery::Coverage;
+use forma_discovery::Sample;
 use forma_model::EngineError;
-use forma_render::{CanvasFrame, NativeDialogFrame, WorldPanelFrame};
 
-/// Coverage of declared lazy documents during resource discovery and replay.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Coverage {
-    /// Initial, first, middle, last and explicitly registered windows.
-    #[default]
-    Quick,
-    /// Traverse the document one viewport at a time, including nested lists.
-    Full,
-}
-
-enum Sample {
-    Canvas(forma_model::Resolved<super::WorkbenchAction>),
-    WorldPanel(
-        forma_model::Profile,
-        forma_model::Resolved<super::WorkbenchAction>,
-    ),
-    NativeDialog(Box<forma_render::NativeDialogSpec<super::WorkbenchAction>>),
-    NativeForm(forma_model::NativeForm),
-}
-
-struct Window {
-    key: forma_model::NodeId,
-    offset: u64,
-    maximum: u64,
-    height: u64,
-}
-fn windows(node: &forma_model::Node, out: &mut Vec<Window>) {
-    if let Some(extent) = node.scroll.as_ref().and_then(|s| s.extent)
-        && let forma_model::Size::Px(height) = node.style.height
-        && height > 0
-    {
-        out.push(Window {
-            key: forma_model::NodeId::from_path(node.key.as_str()),
-            offset: extent.offset[1],
-            maximum: extent.maximum[1],
-            height: height.into(),
-        });
-    }
-    for child in &node.children {
-        windows(child, out);
-    }
-    for (_, child) in &node.variants {
-        windows(child, out);
-    }
-}
-fn find<'a>(
-    tree: &'a forma_model::Node,
-    key: &forma_model::NodeId,
-) -> Option<&'a forma_model::Node> {
-    if tree.key == key.as_str() {
-        return Some(tree);
-    }
-    tree.children
-        .iter()
-        .chain(tree.variants.iter().map(|(_, n)| n))
-        .find_map(|child| find(child, key))
-}
-
-fn visit_entry(
-    kind: &EntryKind,
-    state: &super::Snapshot,
-    coverage: Coverage,
-    within: Option<&forma_model::NodeId>,
-    missing: &mut Vec<&forma_model::NodeId>,
-    visit: &mut impl FnMut(Sample) -> Result<(), EngineError>,
-) -> Result<(), EngineError> {
-    let sample = match kind {
-        EntryKind::Screen(view) | EntryKind::Hud(view) => {
-            Sample::Canvas(view(Draw::Sample(state))?.view)
-        }
-        EntryKind::WorldPanel(profile, view) => {
-            Sample::WorldPanel(*profile, view(Draw::Sample(state))?.view)
-        }
-        EntryKind::NativeDialog(spec) => {
-            return visit(Sample::NativeDialog(Box::new(spec(state)?)));
-        }
-        EntryKind::NativeForm(form, _) => return visit(Sample::NativeForm(form(state)?)),
-    };
-    let (Sample::Canvas(view) | Sample::WorldPanel(_, view)) = &sample else {
-        unreachable!()
-    };
-    if within.is_none() {
-        missing.retain(|key| {
-            !find(view.tree(), key)
-                .is_some_and(|n| matches!(n.style.overflow, forma_model::Overflow::Scroll(_)))
-        });
-    }
-    let mut documents = Vec::new();
-    if let Some(key) = within {
-        let list = find(view.tree(), key)
-            .ok_or_else(|| EngineError::Layout(format!("missing sampled viewport {key}")))?;
-        for child in &list.children {
-            windows(child, &mut documents);
-        }
-    } else {
-        windows(view.tree(), &mut documents);
-    }
-    visit(sample)?;
-    for doc in documents {
-        let mut next = state.clone();
-        let session = (*state.session).clone();
-        next.session = std::sync::Arc::new(session);
-        let mut window = |offset| {
-            if offset == doc.offset {
-                return Ok(());
+#[derive(Clone)]
+struct Scenario<'a>(&'a EntryKind, std::borrow::Cow<'a, super::Snapshot>);
+impl forma_discovery::Scenario for Scenario<'_> {
+    type Action = super::WorkbenchAction;
+    fn resolve(&self) -> Result<Sample<Self::Action>, EngineError> {
+        let Self(kind, state) = self;
+        Ok(match kind {
+            EntryKind::Screen(view) | EntryKind::Hud(view) => {
+                Sample::Canvas(view(Draw::Sample(state))?.view)
             }
-            std::sync::Arc::make_mut(&mut next.session).set_position(
-                doc.key.clone(),
-                forma_model::ScrollPosition::new([0, offset]),
-            );
-            visit_entry(kind, &next, coverage, Some(&doc.key), missing, visit)
+            EntryKind::World(view) => {
+                let (size, view) = view(Draw::Sample(state))?
+                    .into_iter()
+                    .next()
+                    .ok_or(EngineError::InvalidState("model-only scene has no canvas"))?;
+                Sample::WorldPanel(size, view)
+            }
+            EntryKind::NativeDialog(spec) => Sample::NativeDialog(Box::new(spec(state)?)),
+            EntryKind::NativeForm(form, _) => Sample::NativeForm(form(state)?),
+        })
+    }
+    fn resolve_all(&self) -> Result<Vec<Sample<Self::Action>>, EngineError> {
+        let Self(EntryKind::World(view), state) = self else {
+            return self.resolve().map(|s| vec![s]);
         };
-        match coverage {
-            Coverage::Quick => {
-                window(0)?;
-                if doc.maximum > 1 {
-                    window(doc.maximum / 2)?;
-                }
-                if doc.maximum > 0 {
-                    window(doc.maximum)?;
-                }
-            }
-            Coverage::Full => {
-                let mut offset = 0;
-                loop {
-                    window(offset)?;
-                    if offset == doc.maximum {
-                        break;
-                    }
-                    offset = offset.saturating_add(doc.height).min(doc.maximum);
-                }
-            }
-        }
+        Ok(view(Draw::Sample(state))?
+            .into_iter()
+            .map(|(size, view)| Sample::WorldPanel(size, view))
+            .collect())
     }
-    Ok(())
+    fn scroll(&mut self, key: forma_model::NodeId, offset: u64) {
+        std::sync::Arc::make_mut(&mut self.1.to_mut().session)
+            .set_position(key, forma_model::ScrollPosition::new([0, offset]));
+    }
 }
-
 impl Workbench {
-    /// Opt out of exhaustive packaging when an external catalog covers row resources.
-    pub fn representative_samples(mut self) -> Self {
-        self.registry_mut().representative = true;
-        self
-    }
-
     fn validate_entries(&self) -> Result<(), EngineError> {
         let mut seen_ids = std::collections::BTreeSet::new();
         for entry in &self.registry.entries {
@@ -176,15 +69,44 @@ impl Workbench {
     /// Reports invalid declarations, missing resources and drawing budget failures.
     #[cfg(feature = "build")]
     pub fn build_atlas_with(&self, coverage: Coverage) -> Result<forma_assets::Atlas, EngineError> {
+        self.build_shared_atlas(&[], coverage)
+    }
+
+    /// Compile multiple plugins into one pack while retaining separate entry namespaces.
+    /// All participants must use the same locale and font configuration. Resource
+    /// names are pack-wide. Validate each workbench against the resulting index.
+    ///
+    /// # Errors
+    /// Reports conflicting pack settings, layouts, resources or invalid samples.
+    #[cfg(feature = "build")]
+    pub fn build_shared_atlas(
+        &self,
+        others: &[&Self],
+        coverage: Coverage,
+    ) -> Result<forma_assets::Atlas, EngineError> {
+        let sources: Vec<&dyn forma_discovery::pack::Source> = std::iter::once(self)
+            .chain(others.iter().copied())
+            .map(|app| app as &dyn forma_discovery::pack::Source)
+            .collect();
+        forma_discovery::pack::build(&sources, coverage)
+    }
+}
+
+#[cfg(feature = "build")]
+impl forma_discovery::pack::Source for Workbench {
+    fn settings(&self) -> Result<forma_discovery::pack::Settings<'_>, EngineError> {
         self.validate_entries()?;
-        let mut catalog = forma_render::catalog::Catalog::with_native_fonts(
-            &self.registry.locale,
-            self.registry.fonts.clone(),
-            self.registry.native_fonts.clone(),
-        )?;
-        for (&name, &layout) in &self.registry.layouts {
-            catalog.layout(name, layout);
-        }
+        Ok(forma_discovery::pack::Settings {
+            locale: &self.registry.locale,
+            fonts: &self.registry.fonts,
+            native_fonts: &self.registry.native_fonts,
+            layouts: &self.registry.layouts,
+        })
+    }
+    fn register_resources(
+        &self,
+        catalog: &mut forma_render::catalog::Catalog,
+    ) -> Result<(), EngineError> {
         let atlas = catalog.assets();
         for (name, mask) in &self.registry.sprites {
             atlas.register_mask(name.clone(), mask.clone())?;
@@ -195,9 +117,23 @@ impl Workbench {
         for hook in &self.registry.atlas_hooks {
             hook(atlas)?;
         }
-        if self.registry.vector_support.any() {
-            atlas.enable_vectors(self.registry.vector_support)?;
+        let mut support = self.registry.vector_support;
+        if support.any() {
+            let existing = atlas.index().vector_support;
+            support.hud |= existing.hud;
+            support.world |= existing.world;
+            support.dialog |= existing.dialog;
+            atlas.enable_vectors(support)?;
         }
+        Ok(())
+    }
+
+    #[cfg(feature = "build")]
+    fn compile_samples(
+        &self,
+        catalog: &mut forma_render::catalog::Catalog,
+        coverage: Coverage,
+    ) -> Result<(), EngineError> {
         for (target, draw, theme) in &self.registry.layers {
             target.validate()?;
             let root = draw()
@@ -212,35 +148,31 @@ impl Workbench {
             catalog.static_layer(target, root)?;
         }
         let mut views = catalog.views();
-        self.visit_samples(coverage, |sample| match sample {
-            Sample::Canvas(view) => views.screen(view),
-            Sample::WorldPanel(profile, view) => views.world_panel(profile, view),
-            Sample::NativeDialog(spec) => views.native_dialog(*spec),
-            Sample::NativeForm(form) => form.validate(),
-        })?;
+        self.visit_samples(coverage, |sample| sample.compile(&mut views))?;
         for hook in &self.registry.precompile_hooks {
             views.collect(|engine, atlas| hook(engine, atlas))?;
         }
-        catalog.finish()
+        Ok(())
     }
-
+}
+impl Workbench {
     fn visit_samples(
         &self,
         coverage: Coverage,
-        mut visit: impl FnMut(Sample) -> Result<(), EngineError>,
+        mut visit: impl FnMut(Sample<super::WorkbenchAction>) -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
-        let coverage = if self.registry.representative {
-            Coverage::Quick
-        } else {
-            coverage
-        };
         let mut visit_viewers = |entry: &super::WorkbenchEntry, state: &super::Snapshot| {
             let kind = &entry.kind;
             // A layout may omit a viewport present in a different theme or locale.
             let viewports = state.session.viewports();
             let mut missing: Vec<_> = viewports.keys().chain(viewports.commands.keys()).collect();
             let mut sample_locale = |state: &super::Snapshot| -> Result<(), EngineError> {
-                visit_entry(kind, state, coverage, None, &mut missing, &mut visit)?;
+                forma_discovery::discover(
+                    &Scenario(kind, std::borrow::Cow::Borrowed(state)),
+                    coverage,
+                    &mut missing,
+                    &mut visit,
+                )?;
                 if !matches!(kind, EntryKind::NativeForm(..))
                     && entry
                         .appearance
@@ -251,12 +183,14 @@ impl Workbench {
                     let mut reduced = state.clone();
                     reduced.environment.reduced_motion = true;
                     reduced.resolved.take();
-                    visit_entry(kind, &reduced, coverage, None, &mut missing, &mut visit)?;
+                    forma_discovery::discover(
+                        &Scenario(kind, std::borrow::Cow::Owned(reduced)),
+                        coverage,
+                        &mut missing,
+                        &mut visit,
+                    )?;
                 }
-                if !matches!(kind, EntryKind::NativeForm(..))
-                    && entry.appearance.is_some()
-                    && (!matches!(kind, EntryKind::WorldPanel(..)) || entry.personal)
-                {
+                if !matches!(kind, EntryKind::NativeForm(..)) && entry.appearance.is_some() {
                     let active = state.preferences.get();
                     let reduced = active.cloned().map(|mut prefs| {
                         prefs.accessibility.reduced_motion = true;
@@ -269,16 +203,22 @@ impl Workbench {
                         let mut variant = state.clone();
                         variant.resolved.take();
                         variant.sample_preferences = Some(theme.clone());
-                        visit_entry(kind, &variant, coverage, None, &mut missing, &mut visit)
-                            .map_err(|e| {
-                                EngineError::Field(format!("{} theme {name}: {e}", entry.meta.id))
-                            })?;
+                        forma_discovery::discover(
+                            &Scenario(kind, std::borrow::Cow::Owned(variant)),
+                            coverage,
+                            &mut missing,
+                            &mut visit,
+                        )
+                        .map_err(|e| {
+                            EngineError::Field(format!("{} theme {name}: {e}", entry.meta.id))
+                        })?;
                     }
                 }
                 Ok(())
             };
             let mut sample_viewer = |state: &super::Snapshot| -> Result<(), EngineError> {
                 let mut sample = state.clone();
+                sample.configure_observer(&self.registry);
                 if let Some(catalog) = self.registry.catalog {
                     if sample.session.viewports().is_empty()
                         && sample.session.viewports().commands.is_empty()
@@ -290,17 +230,14 @@ impl Workbench {
                         sample_locale(&sample).map_err(|e| {
                             EngineError::Field(format!("{} [{}]: {e}", entry.meta.id, locale.tag()))
                         })?;
-                        if matches!(kind, EntryKind::WorldPanel(..)) && !entry.personal {
-                            break;
-                        }
                     }
                     Ok(())
                 } else {
-                    sample_locale(state)
+                    sample_locale(&sample)
                 }
             };
             sample_viewer(state)?;
-            if entry.personal {
+            if entry.personal || matches!(kind, EntryKind::World(..)) {
                 for slot in 1..self.players {
                     let mut personal = state.clone();
                     personal.set_viewer(forma_runtime::Viewer {
@@ -364,36 +301,9 @@ impl Workbench {
     ) -> Result<(usize, u8), EngineError> {
         self.validate_entries()?;
         let engine = self.registry.engine(index.text());
-        let mut largest = 0;
-        let mut step = 1;
-        let mut measure = |stream: &forma_render::GlyphStream| {
-            step = step.max(stream.downsample.unwrap_or(1));
-            stream.bytes
-        };
-        self.visit_samples(coverage, |sample| {
-            let bytes = match sample {
-                Sample::Canvas(view) => {
-                    measure(CanvasFrame::render(&engine, index, view)?.stream())
-                }
-                Sample::NativeDialog(spec) => {
-                    measure(NativeDialogFrame::render(&engine, index, *spec)?.stream())
-                }
-                Sample::WorldPanel(profile, view) => {
-                    WorldPanelFrame::render(&engine, index, profile, view)?
-                        .planes()
-                        .iter()
-                        .map(|plane| measure(&plane.stream))
-                        .sum()
-                }
-                Sample::NativeForm(form) => {
-                    form.validate()?;
-                    0
-                }
-            };
-            largest = largest.max(bytes);
-            Ok(())
-        })?;
-        Ok((largest, step))
+        let mut replay = forma_discovery::Replay::default();
+        self.visit_samples(coverage, |sample| replay.render(&engine, index, sample))?;
+        Ok(replay.budget())
     }
 
     /// Build the complete preview, including initially inactive screen effects.

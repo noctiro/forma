@@ -18,7 +18,7 @@ use forma_assets::{
     positioning::Material,
 };
 use forma_model::{EngineError, Profile, Rect};
-use forma_scene::{DrawOp, Primitive, SmolStr, native_metrics};
+use forma_projection::{DrawOp, Primitive, SmolStr, native_metrics};
 pub use hud::{HudWriter, assemble};
 use nine_slice::{tile, tiles};
 pub use recipe::{GlyphRecipe, RecipeRecorder, Stamp, StampKind};

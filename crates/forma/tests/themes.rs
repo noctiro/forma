@@ -228,11 +228,11 @@ fn world_feedback_is_private_even_without_a_tooltip() {
 }
 
 #[test]
-fn program_rejects_duplicate_presets_and_shares_public_world_content() {
+fn program_rejects_duplicate_presets_and_applies_preferences_to_all_world_panels() {
     let program = Program::<(), ()>::new(|| (), |_, _| {})
         .theme_preset("light", Theme::light())
         .theme_for_viewer(|_, _| ThemePreferences::preset("light"))
-        .world_panel("public", Profile::new(96, 36), |_| control())
+        .world("public", |_| world::panel(control()))
         .screen("private", |_| control());
     let viewer = Some(Viewer {
         player: PlayerId(1),
@@ -250,7 +250,7 @@ fn program_rejects_duplicate_presets_and_shares_public_world_content() {
     assert_eq!(
         colors,
         [
-            Theme::dark().color(Color::Surface),
+            Theme::light().color(Color::Surface),
             Theme::light().color(Color::Surface)
         ]
     );
@@ -780,7 +780,7 @@ fn progress_uses_the_same_measured_fill_with_and_without_motion() {
                 .find(|p| scene.layout.boxes[p.node].key == "page/meter/@:fill");
             sizes.push(match fill {
                 None => 0,
-                Some(p) if matches!(&p.op, forma::scene::DrawOp::Vector { graphic, .. } if graphic.commands.is_empty()) => 0,
+                Some(p) if matches!(&p.op, forma::projection::DrawOp::Vector { graphic, .. } if graphic.commands.is_empty()) => 0,
                 Some(p) => p.bounds.width,
             });
             let frame =

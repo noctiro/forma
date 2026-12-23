@@ -6,7 +6,7 @@ Alex adds a point on the score editor. Sam’s HUD and the world board show the 
 
 ## From a program to a running UI
 
-A `Program` defines the initial model, update function and named surfaces. A **surface** presents the model as a screen, HUD, world panel, dialog or form. A **host** runs the program and owns a `Store` containing the current model. Each live presentation of a surface is a **mount**.
+A `Program` defines the initial model, update function and named surfaces. A **surface** presents the model as a screen, HUD, world, dialog or form. A **host** runs the program and owns a `Store` containing the current model. Each live presentation of a surface is a **mount**.
 
 ```mermaid
 flowchart TD
@@ -76,11 +76,19 @@ A viewer-specific builder such as `screen_for_viewer` identifies who reads the r
 | Minecraft’s cursor and primary actions | Native dialog | Same foreground slot as a screen |
 | Text entry or typed fields | Native form | Same foreground slot as a screen |
 | A passive overlay during play | HUD | `ui.show_hud(player, host.hud(id)?)?` |
-| A display at a position in a dimension | World panel | `ui.place_world_panel(host.world_panel(id, world, center)?)?` |
+| Panels, items and blocks in a dimension | World | `ui.place_world(host.world(id, world)?.position(center))?` |
 
 `Command::OpenPage` navigates between foreground pages. HUDs and boards stay mounted independently. A [modal](../crates/forma/guide/overlays.md#confirm-a-destructive-action) blocks input behind it within the current page.
 
-On a board, `ScrollScope::Shared` gives everyone one scroll position. `PerViewer` gives each player their own position. Use `world_panel_for_viewer` when the content itself differs, as in a [translated scoreboard](../crates/forma/guide/localization.md).
+Panels use the observer’s preferences and retain independent scroll positions. Use `world::for_viewer` for player-specific business data.
+
+## Compose a world
+
+The board above is a world with one panel. A world builder can also return an item, a block, a region or a group of components. Any node can have children. Use a group to move several visuals together. Give the group a hit shape when the assembly should act as one object.
+
+A panel embeds a normal two-dimensional view. Layout measures the controls in logical pixels. The panel converts this measurement to a physical extent. Spatial layout then places the panel alongside the other objects. Moving the group changes the world pose while the controls retain their local coordinates.
+
+A shared store can drive several placements. Use a single placement when users should move objects between regions. Use separate placements when the worlds need independent lifetimes, access rules or playback controls. See [world design and implementation boundaries](world-architecture.md).
 
 ## Extend the editor
 

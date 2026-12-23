@@ -33,6 +33,8 @@ struct Target<'frame> {
     #[serde(skip_serializing_if = "Option::is_none")]
     drag_cursor: Option<forma_model::CursorIcon>,
     index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panel: Option<usize>,
     focusable: bool,
     drag: bool,
     primary: bool,
@@ -77,20 +79,20 @@ struct Frame<'frame, A: PreviewApp> {
     stream: Option<&'frame GlyphStream>,
     #[serde(skip_serializing_if = "Option::is_none")]
     planes: Option<&'frame [forma_render::WorldPlane]>,
-    width: u16,
-    height: u16,
+    width: i32,
+    height: i32,
     density: u16,
     budget: Budget,
     semantics: Nodes<'frame, A>,
     #[serde(
         serialize_with = "serialize_cursors",
-        skip_serializing_if = "<[forma_scene::CursorRegion]>::is_empty"
+        skip_serializing_if = "<[forma_projection::CursorRegion]>::is_empty"
     )]
-    cursors: &'frame [forma_scene::CursorRegion],
+    cursors: &'frame [forma_projection::CursorRegion],
     cursor_style: forma_model::CursorStyle,
     allows_cursor_prediction: bool,
     modal: Option<&'frame str>,
-    boxes: Cow<'frame, [forma_scene::BoxInfo]>,
+    boxes: Cow<'frame, [forma_projection::BoxInfo]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     scroll_regions: Vec<forma_render::ScrollHint>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,6 +125,8 @@ struct Snapshot<'frame, A: PreviewApp> {
     status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     notes: Option<crate::PreviewNotes>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    world: Option<&'frame crate::WorldScene>,
     properties: Vec<(String, String)>,
     downloads: Vec<PreviewDownload>,
     client_locale: &'static str,
@@ -139,14 +143,48 @@ struct Snapshot<'frame, A: PreviewApp> {
 struct Nodes<'frame, A: PreviewApp> {
     app: &'frame A::Local,
     surface: &'frame PreviewSurface<A::Action>,
-    entries: &'frame [forma_scene::Semantics],
+    entries: &'frame [forma_projection::Semantics],
     feedback: Option<forma_render::CanvasFeedback<'frame>>,
 }
 
 impl<'frame, A: PreviewApp> Serialize for Nodes<'frame, A> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let PreviewSurface::World(world) = self.surface {
+            let mut nodes = serializer.serialize_seq(None)?;
+            for (i, ([x, y, _, _], panel)) in world.panels.iter().enumerate() {
+                Nodes::<A> {
+                    app: self.app,
+                    surface: self.surface,
+                    entries: panel.semantics(),
+                    feedback: Some(panel.feedback()),
+                }
+                .append(&mut nodes, [*x, *y], Some(i))?;
+            }
+            return nodes.end();
+        }
+        let mut nodes = serializer.serialize_seq(Some(self.entries.len()))?;
+        self.append(&mut nodes, [0, 0], None)?;
+        nodes.end()
+    }
+}
+
+impl<'frame, A: PreviewApp> Nodes<'frame, A> {
+    fn append<S: serde::ser::SerializeSeq>(
+        &self,
+        nodes: &mut S,
+        offset: [i32; 2],
+        panel: Option<usize>,
+    ) -> Result<(), S::Error> {
         let app = self.app;
         let surface = self.surface;
+        let page = match (surface, panel) {
+            (PreviewSurface::World(world), Some(i)) => world.panels.get(i).map(|(_, p)| p),
+            _ => None,
+        };
+        let action = |index, button| match page {
+            Some(p) => p.action_for(index, button),
+            None => surface.action_for(index, button),
+        };
         // Only dialogs split a target into independently ordered native tiles.
         let mut tiles = BTreeMap::<usize, Vec<Rect>>::new();
         if let PreviewSurface::NativeDialog(frame) = surface {
@@ -157,9 +195,7 @@ impl<'frame, A: PreviewApp> Serialize for Nodes<'frame, A> {
         let mut regions = |index: usize| -> Option<Cow<'frame, [Rect]>> {
             match surface {
                 PreviewSurface::Screen(frame) => Some(Cow::Borrowed(&frame.target(index)?.regions)),
-                PreviewSurface::WorldPanel(frame) => {
-                    Some(Cow::Borrowed(&frame.target(index)?.regions))
-                }
+                PreviewSurface::World(_) => Some(Cow::Borrowed(&page?.target(index)?.regions)),
                 PreviewSurface::NativeDialog(_) => tiles.remove(&index).map(Cow::Owned),
                 PreviewSurface::Hud(_) | PreviewSurface::NativeForm(_) => None,
             }
@@ -168,13 +204,12 @@ impl<'frame, A: PreviewApp> Serialize for Nodes<'frame, A> {
             PreviewSurface::Screen(frame) => Some(input::key_hints(frame)),
             _ => None,
         };
-        let mut nodes = serializer.serialize_seq(Some(self.entries.len()))?;
         for entry in self.entries {
             let target = if let Some(id) = entry.target
                 && let Some(regions) = regions(id.0)
             {
                 let index = id.0;
-                let primary = surface.action_for(index, MouseButton::Primary);
+                let primary = action(index, MouseButton::Primary);
                 let mut keys = Keys::default();
                 let mut shortcuts = Keys::default();
                 if let Some(hint) = &hints {
@@ -187,22 +222,30 @@ impl<'frame, A: PreviewApp> Serialize for Nodes<'frame, A> {
                 }
                 let hit = match surface {
                     PreviewSurface::Screen(frame) => frame.target(index),
-                    PreviewSurface::WorldPanel(frame) => frame.target(index),
+                    PreviewSurface::World(_) => page.and_then(|p| p.target(index)),
                     _ => None,
                 };
+                let mut regions = regions;
+                if offset != [0, 0] {
+                    for r in regions.to_mut() {
+                        r.left += offset[0];
+                        r.top += offset[1];
+                    }
+                }
                 Some(Target {
                     index,
+                    panel,
                     cursor: hit.map_or(Some(forma_model::CursorIcon::Pointer), |hit| hit.cursor),
                     drag_cursor: hit.and_then(|hit| hit.drag_action.and(hit.drag_cursor)),
                     focusable: match surface {
-                        PreviewSurface::Screen(frame) => {
-                            frame.target(index).is_some_and(forma_scene::Hit::focusable)
-                        }
-                        PreviewSurface::WorldPanel(_) => false,
+                        PreviewSurface::Screen(frame) => frame
+                            .target(index)
+                            .is_some_and(forma_projection::Hit::focusable),
+                        PreviewSurface::World(_) => false,
                         _ => true,
                     },
                     primary: primary.is_some(),
-                    secondary: surface.action_for(index, MouseButton::Secondary).is_some(),
+                    secondary: action(index, MouseButton::Secondary).is_some(),
                     shortcuts,
                     keys,
                     drag: matches!(surface, PreviewSurface::Screen(frame) if frame.drag_action(index).is_some()),
@@ -226,12 +269,12 @@ impl<'frame, A: PreviewApp> Serialize for Nodes<'frame, A> {
                 target,
             })?;
         }
-        nodes.end()
+        Ok(())
     }
 }
 
 fn serialize_cursors<S: serde::Serializer>(
-    cursors: &[forma_scene::CursorRegion],
+    cursors: &[forma_projection::CursorRegion],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     #[derive(Serialize)]
@@ -246,12 +289,15 @@ fn serialize_cursors<S: serde::Serializer>(
 }
 
 fn build_frame<'frame, A: PreviewApp>(
+    world: Option<&crate::WorldScene>,
     app: &'frame A::Local,
     surface: &'frame PreviewSurface<A::Action>,
     feedback: Option<forma_render::CanvasFeedback<'frame>>,
 ) -> Option<Frame<'frame, A>> {
-    let (width, height) = surface.dimensions()?;
-    let (boxes, scroll_regions, title_bytes, budget) = match surface {
+    let (width, height) = world
+        .map(|s| (s.size[0], s.size[1]))
+        .or_else(|| surface.dimensions().map(|(w, h)| (w.into(), h.into())))?;
+    let (mut boxes, scroll_regions, title_bytes, budget) = match surface {
         PreviewSurface::Screen(frame) | PreviewSurface::Hud(frame) => (
             frame.layout_boxes(),
             frame.scroll_hints().collect(),
@@ -261,11 +307,15 @@ fn build_frame<'frame, A: PreviewApp>(
         PreviewSurface::NativeDialog(frame) => {
             (frame.layout_boxes(), Vec::new(), None, frame.budget())
         }
-        PreviewSurface::WorldPanel(frame) => (
-            frame.layout_boxes(),
-            frame.scroll_hints().collect(),
+        PreviewSurface::World(world) => (
+            world.active()?.layout_boxes(),
+            world
+                .panels
+                .iter()
+                .flat_map(|(_, p)| p.scroll_hints())
+                .collect(),
             None,
-            frame.profile().budget,
+            world.active()?.profile().budget,
         ),
         PreviewSurface::NativeForm(_) => return None,
     };
@@ -290,7 +340,8 @@ fn build_frame<'frame, A: PreviewApp>(
                 stream.bytes,
             )
         }
-        PreviewSurface::WorldPanel(frame) => {
+        PreviewSurface::World(world) => {
+            let frame = world.active()?;
             let planes = frame.planes();
             let glyphs = planes.iter().map(|plane| plane.stream.glyphs).sum();
             let bytes = planes.iter().map(|plane| plane.stream.bytes).sum();
@@ -298,6 +349,24 @@ fn build_frame<'frame, A: PreviewApp>(
         }
         PreviewSurface::NativeForm(_) => return None,
     };
+    if let PreviewSurface::World(world) = surface {
+        let panels = &world.panels;
+        if panels.len() > 1 {
+            let mut output = Vec::new();
+            for ([x, y, _, _], panel) in panels {
+                let base = output.len();
+                for mut node in panel.layout_boxes().iter().cloned() {
+                    node.parent = node.parent.map(|i| i + base);
+                    for r in [&mut node.bounds, &mut node.clip] {
+                        r.left += x;
+                        r.top += y;
+                    }
+                    output.push(node);
+                }
+            }
+            boxes = Cow::Owned(output);
+        }
+    }
     Some(Frame {
         stream,
         planes,
@@ -312,13 +381,13 @@ fn build_frame<'frame, A: PreviewApp>(
         },
         cursors: match surface {
             PreviewSurface::Screen(frame) => frame.cursor_regions(),
-            PreviewSurface::WorldPanel(frame) => frame.cursor_regions(),
+            PreviewSurface::World(world) => world.active()?.cursor_regions(),
             _ => &[],
         },
         cursor_style: match surface {
             PreviewSurface::Screen(frame) => frame.cursor_style,
-            PreviewSurface::WorldPanel(frame) => forma_model::CursorStyle {
-                palette: frame.cursor_palette,
+            PreviewSurface::World(world) => forma_model::CursorStyle {
+                palette: world.active()?.cursor_palette,
                 ..Default::default()
             },
             _ => Default::default(),
@@ -332,7 +401,7 @@ fn build_frame<'frame, A: PreviewApp>(
                 PreviewSurface::Screen(frame) | PreviewSurface::Hud(frame) => {
                     Some(frame.feedback())
                 }
-                PreviewSurface::WorldPanel(frame) => Some(frame.feedback()),
+                PreviewSurface::World(world) => Some(world.active()?.feedback()),
                 _ => None,
             }),
         },
@@ -397,12 +466,13 @@ impl Encoder {
         let window = ctx.window;
         let elapsed_ms = u64::try_from(ctx.now.as_millis()).unwrap_or(u64::MAX);
         let meta = app.meta(ctx);
-        let frame = build_frame::<A>(app, surface, feedback);
+        let world = app.shared_world_scene();
+        let frame = build_frame::<A>(world.as_deref(), app, surface, feedback);
         let (presentation, form) = match surface {
             PreviewSurface::Screen(_) => (crate::protocol::Presentation::Screen, None),
             PreviewSurface::Hud(_) => (crate::protocol::Presentation::Hud, None),
             PreviewSurface::NativeDialog(_) => (crate::protocol::Presentation::NativeDialog, None),
-            PreviewSurface::WorldPanel(_) => (crate::protocol::Presentation::WorldPanel, None),
+            PreviewSurface::World(_) => (crate::protocol::Presentation::WorldPanel, None),
             PreviewSurface::NativeForm(form) => {
                 (crate::protocol::Presentation::NativeForm, Some(form))
             }
@@ -438,6 +508,7 @@ impl Encoder {
             form_number_scale: form.map(|_| Fx::SCALE),
             status: meta.status,
             notes: app.notes(),
+            world: world.as_deref(),
             properties: meta.properties,
             downloads: meta.downloads,
             client_locale: app.client_locale().tag(),

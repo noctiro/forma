@@ -172,7 +172,7 @@ Labels default to `TextStyle::Label`. For a smaller quantity or hint, call `.wit
 
 ## Choose a theme per player
 
-Store preferences in the model, register presets with `theme_preset` and select one with `theme_for_viewer`. A model update can change the theme on an open surface. Stable keys preserve focus and scrolling. Shared world panels use the program default. Use `world_panel_for_viewer` for personalized content. Native forms keep Minecraft's appearance.
+Store preferences in the model, register presets with `theme_preset` and select one with `theme_for_viewer`. A model update can change the theme on an open surface. Stable keys preserve focus and scrolling. World panels use the same theme selection as screens. Native forms keep Minecraft's appearance.
 
 ```rust
 use forma::prelude::*;

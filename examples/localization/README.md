@@ -39,7 +39,7 @@ Forma compiles a subset of Fluent into static Rust data. It supports literal mes
 
 Attach `.localization(&strings::CATALOG)` to a program. Pass messages directly to widgets so pack preparation can discover alternatives and numeric glyphs. Use `locale.text` for constant labels and `locale.plain` for formatted native form labels or chat. Arbitrary player text uses native glyphs and may look different from the baked font. Interpolated text is isolated and filtered for direction controls and private-use characters.
 
-Use logical start and end for flow layout. Canvas coordinates and pointer positions stay physical. Test mixed text, punctuation and long translations with the actual fonts. A shared world rendering has a single language. Use `world_panel_for_viewer` to localize the rendering while sharing the model.
+Use logical start and end for flow layout. Canvas coordinates and pointer positions stay physical. Test mixed text, punctuation and long translations with the actual fonts. World panels always use each observer’s negotiated language and theme.
 
 ## Player settings
 

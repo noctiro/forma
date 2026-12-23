@@ -44,6 +44,7 @@ impl std::fmt::Display for PackHash {
 /// Build-time registry of glyphs, images, text and material definitions.
 #[derive(Debug, Default)]
 pub struct Atlas {
+    models: crate::models::ModelCatalog,
     frame_limit: Option<usize>,
     index: Arc<GlyphIndex>,
     glyphs: Vec<Glyph>,
@@ -55,6 +56,31 @@ pub struct Atlas {
 }
 
 impl Atlas {
+    /// Public geometry included only in browser resources.
+    pub fn preview_models(&self) -> &crate::models::ModelCatalog {
+        &self.models
+    }
+    /// Register preprocessed preview geometry.
+    /// # Errors
+    /// Rejects duplicate or empty identifiers, invalid models and sealed atlases.
+    pub fn preview_model(
+        &mut self,
+        id: impl Into<String>,
+        model: Arc<crate::models::StaticModel>,
+    ) -> Result<(), EngineError> {
+        let id = id.into();
+        if self.sealed || id.is_empty() || self.models.contains_key(&id) {
+            return Err(EngineError::Field(format!(
+                "cannot register preview model {id}"
+            )));
+        }
+        model
+            .validate()
+            .map_err(|e| EngineError::Field(format!("{id}: {e}")))?;
+        self.models.insert(id, model);
+        Ok(())
+    }
+
     /// Create a new atlas with its final client font configuration.
     pub fn with_native_fonts(native_fonts: crate::NativeFonts) -> Self {
         let mut atlas = Self::default();
@@ -70,7 +96,7 @@ impl Atlas {
     pub fn register_layer(
         &mut self,
         target: &forma_model::StaticLayerRef,
-        layer: forma_scene::StaticLayer,
+        layer: forma_projection::StaticLayer,
     ) -> Result<(), EngineError> {
         layer.validate(target)?;
         self.index.validate_layer(&layer)?;
@@ -287,7 +313,7 @@ impl Atlas {
     /// # Errors
     ///
     /// Rejects a sealed atlas or an invalid text catalog.
-    pub fn set_text(&mut self, catalog: forma_scene::TextCatalog) -> Result<(), EngineError> {
+    pub fn set_text(&mut self, catalog: forma_projection::TextCatalog) -> Result<(), EngineError> {
         if self.sealed {
             return Err(EngineError::Unavailable("sealed atlas"));
         }

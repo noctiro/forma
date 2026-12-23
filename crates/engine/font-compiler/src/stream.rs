@@ -1,6 +1,6 @@
 use forma_assets::RunFont;
 use forma_model::{NativeAsset, PlayerProfile};
-use forma_scene::SmolStr;
+use forma_projection::SmolStr;
 use serde::{Deserialize, Serialize};
 
 fn is_false(value: &bool) -> bool {

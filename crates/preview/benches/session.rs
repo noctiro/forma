@@ -688,6 +688,129 @@ mod native {
         Ok(())
     }
 
+    fn measure_world_sparse(criterion: &mut Criterion) -> Result<()> {
+        use forma_runtime::{ConnectionId, PlayerId, Viewer, world};
+        let viewer = Viewer {
+            player: PlayerId(1),
+            connection: ConnectionId(1),
+        };
+        let mut group = criterion.benchmark_group("world sparse");
+        for size in [1, 16, 100, 1000, 10000] {
+            let mut mount = world::WorldMount::<()>::default();
+            mount.grant(viewer);
+            mount.update(
+                1,
+                &[viewer],
+                &forma_model::Theme::dark(),
+                Duration::ZERO,
+                || {
+                    Ok(world::group((0..size).map(|i| {
+                        let item = world::item("minecraft:diamond")
+                            .position([f64::from(i), 0., 0.])
+                            .on_press(());
+                        if i == 0 {
+                            item.animation(
+                                world::translate_by([0., 1., 0.])
+                                    .motion(forma_model::Motion::ease_out_ms(1_000_000)),
+                            )
+                        } else {
+                            item
+                        }
+                    })))
+                },
+            )?;
+            let mut picker = mount
+                .presentation(viewer)
+                .map(|(_, instance)| instance.picker());
+            let mut now = Duration::ZERO;
+            group.bench_function(format!("one moving/{size}"), |b| {
+                b.iter(|| {
+                    now += Duration::from_micros(1);
+                    assert!(
+                        mount
+                            .sample_groups(now, |_, ids| {
+                                assert_eq!(ids.len(), 1);
+                            })
+                            .is_ok()
+                    );
+                    picker = black_box(
+                        mount
+                            .presentation(viewer)
+                            .map(|(_, instance)| instance.picker()),
+                    );
+                })
+            });
+            black_box(picker);
+        }
+        group.finish();
+        Ok(())
+    }
+
+    fn measure_world_publication(criterion: &mut Criterion) {
+        use forma_runtime::{ConnectionId, PlayerId, Viewer, world};
+        let mut group = criterion.benchmark_group("world publication");
+        for count in [1, 8, 32_u64] {
+            let audience: Vec<_> = (0..count)
+                .map(|id| Viewer {
+                    player: PlayerId(id.into()),
+                    connection: ConnectionId(id),
+                })
+                .collect();
+            let theme = forma_model::Theme::dark();
+            for mode in ["shared", "two teams", "personal"] {
+                for cached in [false, true] {
+                    let mut mount = world::WorldMount::<u128>::default();
+                    for &viewer in &audience {
+                        mount.grant(viewer);
+                    }
+                    let mut rev = 0_u64;
+                    let mut publish = || {
+                        rev += 1;
+                        let subtree = |key: u128| {
+                            let build = move || {
+                                world::group((0..64).map(move |i| {
+                                    world::item("minecraft:diamond")
+                                        .position([f64::from(i), 0., 0.])
+                                        .on_press(key)
+                                }))
+                                .child(world::panel(View::from("Station")))
+                            };
+                            if cached {
+                                world::memo(key, build)
+                            } else {
+                                world::group([build()])
+                            }
+                        };
+                        let branch = match mode {
+                            "shared" => subtree(0),
+                            "two teams" => world::variant(|v| v.player.0 % 2, subtree),
+                            _ => world::for_viewer(move |v| subtree(v.player.0)),
+                        };
+                        let moving = world::block("minecraft:stone").position([
+                            f64::from((rev % 2) as u8),
+                            0.,
+                            0.,
+                        ]);
+                        let result = mount.update(
+                            rev,
+                            &audience,
+                            &theme,
+                            Duration::from_millis(rev),
+                            || Ok(world::group([branch, moving])),
+                        );
+                        assert!(matches!(black_box(result), Ok(true)));
+                    };
+                    publish();
+                    let treatment = if cached { "memo" } else { "rebuild" };
+                    group.bench_function(format!("{count}/{mode}/{treatment}"), |b| {
+                        b.iter(&mut publish)
+                    });
+                }
+            }
+        }
+        group.finish();
+    }
+
     fn measure_motion(criterion: &mut Criterion) -> Result<()> {
         use forma_render::motion::{Animation, Tracks};
         let mut group = criterion.benchmark_group("motion");
@@ -745,6 +868,8 @@ mod native {
         measure_timers(&mut criterion);
         measure_lists(&mut criterion)?;
         measure_world_scroll(&mut criterion)?;
+        measure_world_sparse(&mut criterion)?;
+        measure_world_publication(&mut criterion);
         criterion.final_summary();
         Ok(())
     }

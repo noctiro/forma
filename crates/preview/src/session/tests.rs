@@ -240,22 +240,26 @@ fn new_binding_invalidates_input_and_drops_the_previous_download() {
 }
 
 #[test]
-fn world_scroll_releases_the_owner_when_it_clears_a_press() {
+fn world_rejects_index_press_and_accepts_ray_scroll() {
     use crate::protocol::{InputRequest, Request};
-    use forma_model::{Profile, ScrollAxis};
+    use forma_model::ScrollAxis;
 
     let mut s = Workbench::new("World")
-        .interactive_world_panel(
+        .world(
             "rows",
             "Rows",
-            Profile::new(100, 60),
             |_| {
-                Node::stack("page").child(
-                    Node::column("rows")
-                        .size(80, 40)
-                        .scrollable(ScrollAxis::Vertical)
-                        .child(button())
-                        .child(Node::new("tall").size(80, 200)),
+                forma_runtime::world::panel_with(
+                    forma_model::View::from_node(
+                        Node::stack("page").child(
+                            Node::column("rows")
+                                .size(80, 40)
+                                .scrollable(ScrollAxis::Vertical)
+                                .child(button())
+                                .child(Node::new("tall").size(80, 200)),
+                        ),
+                    ),
+                    forma_runtime::world::PanelOptions::new().resolution([100, 60]),
                 )
             },
             |_, ()| Ok(()),
@@ -265,18 +269,27 @@ fn world_scroll_releases_the_owner_when_it_clears_a_press() {
     s.render().unwrap();
     let window = s.window();
     let generation = u32::try_from(s.generation()).unwrap();
-    s.apply_request(InputRequest {
-        client: 7,
-        connection: window.connection.0,
-        mount: window.mount.0,
-        request: Request::Pressed {
-            generation,
-            index: Some(0),
-        },
-    })
+    assert!(
+        s.apply_request(InputRequest {
+            client: 7,
+            connection: window.connection.0,
+            mount: window.mount.0,
+            request: Request::Pressed {
+                generation,
+                index: Some(0)
+            }
+        })
+        .is_err()
+    );
+    assert!(s.scroll(generation, [10, 10], [0, 40]).is_err());
+    s.world_gesture(
+        generation,
+        [-0.4, 0.2, 2.],
+        [0., 0., -1.],
+        crate::RayGesture::Scroll([0, 40]),
+    )
+    .unwrap()
     .unwrap();
-    assert_eq!(s.gesture_owner, Some(7));
-    s.scroll(generation, [10, 10], [0, 40]).unwrap().unwrap();
     assert_eq!(s.gesture_owner, None);
 }
 
@@ -380,4 +393,94 @@ fn retry_after_a_failed_drag_frame_cancels_the_accepted_start() {
     s.render().unwrap();
     assert_eq!(s.app().cancels.get(), 1);
     assert!(s.capture.is_none());
+}
+
+#[test]
+fn ray_hover_only_marks_the_target_panel() {
+    use crate::protocol::RayGesture;
+    use forma_runtime::world;
+    let mut s = Workbench::new("Panels")
+        .world(
+            "panels",
+            "Panels",
+            |_| {
+                world::group([0., 2.].map(|x| {
+                    world::panel_with(
+                        forma_model::View::from_node(
+                            Node::new("root").size(80, 40).child(button()),
+                        ),
+                        world::PanelOptions::new().resolution([80, 40]),
+                    )
+                    .position([x, 0., 0.])
+                }))
+            },
+            |_, ()| Ok(()),
+        )
+        .into_session()
+        .unwrap();
+    s.render().unwrap();
+    let g = u32::try_from(s.generation()).unwrap();
+    s.world_gesture(g, [1.6, 0.15, 2.], [0., 0., -1.], RayGesture::Hover)
+        .unwrap();
+    assert!(matches!(s.active.surface(), Some(crate::PreviewSurface::World(w)) if w.selected == 1));
+    assert!(s.world_hover.is_some());
+    let cleared = s
+        .world_gesture(g, [0.4, 0., 2.], [0., 0., -1.], RayGesture::Hover)
+        .unwrap();
+    assert!(cleared.is_some());
+    assert!(s.world_hover.is_none());
+    let Some(crate::PreviewSurface::World(world)) = s.active.surface() else {
+        panic!()
+    };
+    assert_eq!(world.selected, 0);
+    assert_eq!(world.panels[0].1.feedback(), world.panels[1].1.feedback());
+    s.world_gesture(g, [1.6, 0.15, 2.], [0., 0., -1.], RayGesture::Hover)
+        .unwrap();
+    assert!(s.world_hover.is_some());
+    let g = u32::try_from(s.generation()).unwrap();
+    s.world_gesture(g, [0.; 3], [0.; 3], RayGesture::Leave)
+        .unwrap();
+    assert!(s.world_hover.is_none());
+}
+
+#[test]
+fn world_panel_history_follows_namespaces_and_damage_stays_local() {
+    use forma_runtime::world;
+    let mut session = Workbench::new("History")
+        .world(
+            "w",
+            "Panels",
+            |_| {
+                world::group(
+                    ["a", "b"].map(|key| world::panel(forma_model::View::from(key)).key(key)),
+                )
+            },
+            |_, ()| Ok(()),
+        )
+        .into_session()
+        .unwrap();
+    session.render().unwrap();
+    let Some(crate::PreviewSurface::World(old)) = session.active.surface() else {
+        panic!()
+    };
+    let mut next = old.clone();
+    assert!(matches!(next.damage_from(old), Damage::None));
+    next.panels[1].1 = old.panels[0].1.clone();
+    let [x, y, w, h] = next.panels[1].0;
+    assert!(
+        matches!(next.damage_from(old),Damage::Regions(r) if r==[forma_model::Rect::new(x,y,w,h)])
+    );
+    let mut reordered = old.clone();
+    std::sync::Arc::make_mut(&mut reordered.namespaces).swap(0, 1);
+    reordered.panels.swap(0, 1);
+    assert!(matches!(reordered.damage_from(old), Damage::Full));
+    let mut matches = 0;
+    for (prior, current) in reordered.predecessors(old) {
+        assert!(std::sync::Arc::ptr_eq(
+            &prior.shared_planes(),
+            &current.shared_planes()
+        ));
+        matches += 1;
+    }
+    assert_eq!(matches, 2);
 }

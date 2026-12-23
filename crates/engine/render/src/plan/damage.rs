@@ -71,9 +71,9 @@ impl Regions {
 pub(crate) struct StaticEffects(Option<Arc<[Rect]>>);
 
 impl StaticEffects {
-    pub(crate) fn collect(projection: &forma_scene::Projection) -> Self {
+    pub(crate) fn collect(projection: &forma_projection::Projection) -> Self {
         let mut regions = Regions::default();
-        let mut record = |items: &[forma_scene::Primitive]| {
+        let mut record = |items: &[forma_projection::Primitive]| {
             for item in items {
                 if item.options.effect.animated()
                     && let Some(rect) = item.bounds.intersect(item.clip)
@@ -86,7 +86,7 @@ impl StaticEffects {
             record(&projection.display_list);
         } else {
             for span in &projection.spans {
-                if span.kind == forma_scene::PaintKind::Static {
+                if span.kind == forma_projection::PaintKind::Static {
                     record(&projection.display_list[span.items.clone()]);
                 }
             }

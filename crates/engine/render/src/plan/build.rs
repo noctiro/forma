@@ -1,17 +1,17 @@
 use super::{Binding, Fragment, Output, RenderPlan, states::Alternative};
 use forma_font_compiler::RecipeRecorder;
 use forma_model::EngineError;
-use forma_scene::{DrawOp, PaintKind, Projection, SceneNode};
+use forma_projection::{DrawOp, PaintKind, Projection, SceneNode};
 use std::{collections::BTreeMap, sync::Arc};
 
 impl RenderPlan {
     pub(super) fn record_variants(
         recorder: &mut RecipeRecorder<'_, '_>,
         layer: usize,
-        batch: &[forma_scene::Primitive],
+        batch: &[forma_projection::Primitive],
         clip: forma_model::Rect,
         key: &str,
-        s: &forma_scene::StatePaint,
+        s: &forma_projection::StatePaint,
     ) -> Result<Vec<(Alternative, u8)>, EngineError> {
         let mut variants = Vec::with_capacity(s.alternatives.len());
         for (slot, (items, opacity)) in s.alternatives.iter().enumerate() {
@@ -221,8 +221,11 @@ fn can_repaint(node: &SceneNode) -> bool {
 
 // Opaque rectangles use identical carrier geometry at every RGB value. Store
 // only the color, materializing stamps for the few actively hovered controls.
-fn tint_only(base: &[forma_scene::Primitive], alt: &[forma_scene::Primitive]) -> Option<u32> {
-    use forma_scene::DrawOp;
+fn tint_only(
+    base: &[forma_projection::Primitive],
+    alt: &[forma_projection::Primitive],
+) -> Option<u32> {
+    use forma_projection::DrawOp;
     let ([a], [b]) = (base, alt) else { return None };
     if a.bounds != b.bounds || a.clip != b.clip || a.options != b.options {
         return None;

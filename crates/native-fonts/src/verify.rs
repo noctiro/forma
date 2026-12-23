@@ -33,7 +33,7 @@ pub fn verify_pack(archive: &Path, index: impl Read) -> Result<()> {
     }
     let index: Index = serde_json::from_reader(index)?;
     ensure!(
-        index.text_format == forma_scene::native_metrics::TEXT_FORMAT,
+        index.text_format == forma_projection::native_metrics::TEXT_FORMAT,
         "incompatible native font version"
     );
     let mut zip = ZipArchive::new(fs::File::open(archive)?)?;

@@ -90,6 +90,112 @@ pub struct PreviewMeta {
     pub downloads: Vec<PreviewDownload>,
 }
 
+/// One publication of all independent canvases for an observer. A model-only
+/// scene has zero panels and requires no drawing or synthetic profile.
+#[derive(Debug, Clone)]
+pub struct WorldFrame<A> {
+    pub(crate) namespaces: std::sync::Arc<[String]>,
+    pub(crate) panels: Vec<([i32; 4], WorldPanelFrame<A>)>,
+    pub(crate) selected: usize,
+}
+impl<A> WorldFrame<A> {
+    /// Bind each panel to its projected rectangle in traversal order.
+    /// # Errors
+    /// Rejects missing or extra drawings and invalid panel selections.
+    pub fn new(
+        scene: &crate::WorldScene,
+        frames: Vec<WorldPanelFrame<A>>,
+        selected: usize,
+    ) -> Result<Self, EngineError> {
+        if scene.panels().count() != frames.len() || selected >= frames.len().max(1) {
+            return Err(EngineError::InvalidState("invalid world panel set"));
+        }
+        let panels = scene.panels().zip(frames).collect();
+        let namespaces = scene
+            .objects
+            .iter()
+            .filter(|o| o.panel.is_some())
+            .map(|o| o.name.clone())
+            .collect();
+        Ok(Self {
+            panels,
+            selected,
+            namespaces,
+        })
+    }
+
+    pub(crate) fn from_slots(
+        slots: &crate::world::ObjectSlots,
+        frames: Vec<WorldPanelFrame<A>>,
+        selected: usize,
+    ) -> Result<Self, EngineError> {
+        if slots.rects.len() != frames.len() || selected >= frames.len().max(1) {
+            return Err(EngineError::InvalidState("invalid world panel set"));
+        }
+        Ok(Self {
+            panels: slots.rects.iter().copied().zip(frames).collect(),
+            selected,
+            namespaces: std::sync::Arc::clone(&slots.names),
+        })
+    }
+
+    pub(crate) fn damage_from(&self, old: &Self) -> forma_render::Damage {
+        use forma_render::Damage;
+        if self.namespaces != old.namespaces {
+            return Damage::Full;
+        }
+        let mut dirty = Vec::new();
+        for ((area, frame), (previous, source)) in self.panels.iter().zip(&old.panels) {
+            if previous != area {
+                return Damage::Full;
+            }
+            if frame.cursor_palette != source.cursor_palette
+                || !std::sync::Arc::ptr_eq(&frame.shared_planes(), &source.shared_planes())
+            {
+                let [x, y, w, h] = *area;
+                dirty.push(forma_model::Rect::new(x, y, w, h));
+            }
+        }
+        if dirty.is_empty() {
+            Damage::None
+        } else if dirty.len() == self.panels.len() {
+            Damage::Full
+        } else {
+            Damage::Regions(dirty)
+        }
+    }
+
+    pub(crate) fn predecessors<'a>(
+        &'a mut self,
+        old: &'a Self,
+    ) -> impl Iterator<Item = (&'a WorldPanelFrame<A>, &'a mut WorldPanelFrame<A>)> {
+        let positions = (self.namespaces != old.namespaces).then(|| {
+            old.namespaces
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (name, i))
+                .collect::<std::collections::HashMap<_, _>>()
+        });
+        self.namespaces
+            .iter()
+            .zip(&mut self.panels)
+            .enumerate()
+            .filter_map(move |(i, (name, (_, next)))| {
+                let j = match &positions {
+                    Some(map) => *map.get(name)?,
+                    None => i,
+                };
+                Some((&old.panels[j].1, next))
+            })
+    }
+    pub(crate) fn active(&self) -> Option<&WorldPanelFrame<A>> {
+        Some(&self.panels.get(self.selected)?.1)
+    }
+    pub(crate) fn active_mut(&mut self) -> Option<&mut WorldPanelFrame<A>> {
+        Some(&mut self.panels.get_mut(self.selected)?.1)
+    }
+}
+
 /// A rendered surface or a native field description ready for preview.
 #[derive(Debug, Clone)]
 pub enum PreviewSurface<Action> {
@@ -99,13 +205,27 @@ pub enum PreviewSurface<Action> {
     Hud(CanvasFrame<Action>),
     /// Rendered dialog with clickable hotspots.
     NativeDialog(NativeDialogFrame<Action>),
-    /// World panel composed of one or more depth planes.
-    WorldPanel(WorldPanelFrame<Action>),
+    /// Spatial scene with independent panel canvases.
+    World(WorldFrame<Action>),
     /// Native fields awaiting submission or cancellation.
     NativeForm(NativeForm),
 }
 
 impl<Action> PreviewSurface<Action> {
+    pub(crate) fn panel(&self) -> Option<&WorldPanelFrame<Action>> {
+        if let Self::World(world) = self {
+            world.active()
+        } else {
+            None
+        }
+    }
+    pub(crate) fn panel_mut(&mut self) -> Option<&mut WorldPanelFrame<Action>> {
+        if let Self::World(world) = self {
+            world.active_mut()
+        } else {
+            None
+        }
+    }
     pub(crate) fn pick_pixel(
         &self,
         left: i32,
@@ -116,7 +236,7 @@ impl<Action> PreviewSurface<Action> {
         let y = f64::from(top) + 0.5;
         match self {
             Self::Screen(frame) => frame.pick_for(x, y, button),
-            Self::WorldPanel(frame) => frame.pick_for(x, y, button),
+            Self::World(frame) => frame.active()?.pick_for(x, y, button),
             Self::Hud(_) | Self::NativeDialog(_) | Self::NativeForm(_) => None,
         }
     }
@@ -124,7 +244,7 @@ impl<Action> PreviewSurface<Action> {
     pub(crate) fn action_for(&self, index: usize, button: MouseButton) -> Option<&Action> {
         match self {
             Self::Screen(frame) => frame.action_for(index, button),
-            Self::WorldPanel(frame) => frame.action_for(index, button),
+            Self::World(frame) => frame.active()?.action_for(index, button),
             Self::NativeDialog(frame) if button == MouseButton::Primary => frame.action(index),
             Self::Hud(_) | Self::NativeDialog(_) | Self::NativeForm(_) => None,
         }
@@ -134,8 +254,8 @@ impl<Action> PreviewSurface<Action> {
         match self {
             Self::Screen(_) | Self::Hud(_) => Some((CANVAS_WIDTH, CANVAS_HEIGHT)),
             Self::NativeDialog(frame) => Some((frame.width(), frame.height())),
-            Self::WorldPanel(frame) => {
-                let profile = frame.profile();
+            Self::World(frame) => {
+                let profile = frame.active()?.profile();
                 Some((profile.width, profile.height))
             }
             Self::NativeForm(_) => None,
@@ -237,6 +357,8 @@ pub trait PreviewState<A: PreviewApp>: Clone {
     fn resume(&mut self, _ctx: PreviewContext<'_, A::Shared>) {}
     /// Release borrowed snapshots and persist any shared panel state.
     fn suspend(&mut self, _ctx: &mut PreviewUpdate<'_, A::Shared>) {}
+    /// Associate local inputs that share this clock and model before resolving a frame.
+    fn prepare_visible(&mut self, _other: Option<&mut Self>) {}
     /// Checkpoint render-local state before a session attempts to encode a frame.
     fn begin_frame(&self) {}
     /// Commit render-local state on success or restore the checkpoint on failure.
@@ -365,8 +487,32 @@ pub trait PreviewState<A: PreviewApp>: Clone {
         Duration::ZERO
     }
 
-    /// Optional audible feedback. Return the same ID on redraws between notes
-    /// and `None` to silence the preview. Start only in response to user input.
+    /// Move the local control focus without changing the world camera.
+    fn select_panel(&mut self, _index: usize) {}
+    /// Revision of the active spatial hit map.
+    fn world_input(&self) -> Option<forma_runtime::world::WorldInput> {
+        None
+    }
+    /// Spatial objects and panel atlas for the current observer.
+    fn world_scene(&self) -> Option<crate::WorldScene> {
+        None
+    }
+    /// Share a retained scene across frame sizing and serialization.
+    fn shared_world_scene(&self) -> Option<std::sync::Arc<crate::WorldScene>> {
+        self.world_scene().map(std::sync::Arc::new)
+    }
+    /// Inspect the published geometry without activating a target.
+    fn world_inspection(&self, _ray: forma_runtime::world::Ray) -> Option<String> {
+        None
+    }
+    /// Resolve a world ray against the currently published scene.
+    fn world_target(
+        &self,
+        _ray: forma_runtime::world::Ray,
+    ) -> Option<crate::WorldTarget<A::Action>> {
+        None
+    }
+    /// Extra documentation for the current presentation.
     fn notes(&self) -> Option<PreviewNotes> {
         None
     }

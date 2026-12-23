@@ -1210,7 +1210,7 @@ impl Tracks {
     /// Rejects unrepresentable geometry before the patch is published.
     pub fn bind_layout(
         &mut self,
-        boxes: &[forma_scene::BoxInfo],
+        boxes: &[forma_projection::BoxInfo],
         now: Duration,
     ) -> Result<crate::FramePatch, EngineError> {
         let mut patch = crate::FramePatch::default();

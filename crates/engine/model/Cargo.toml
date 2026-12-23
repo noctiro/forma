@@ -12,6 +12,7 @@ publish = false
 workspace = true
 
 [dependencies]
+forma-motion.workspace = true
 forma-i18n.workspace = true
 hashbrown.workspace = true
 serde = { workspace = true, features = ["rc"] }

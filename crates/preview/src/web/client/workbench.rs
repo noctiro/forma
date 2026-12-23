@@ -57,6 +57,12 @@ pub(super) fn Workbench(ui: Ui, live: bool) -> impl IntoView {
                         <option value=slot>{format!("Player {}", slot + 1)}</option>
                     }).collect_view()}
                 </select>
+                <button id="compare" disabled=blocked
+                    aria-pressed=move ||ui.snapshot.with(|s|s.comparison.is_some().to_string())
+                    on:click=move |_| {
+                        let slot = ui.snapshot.with_untracked(|s| s.comparison.is_none().then_some(usize::from(s.player == 0)));
+                        ui.input(Request::Compare { slot });
+                    }>"Compare"</button>
                 <button disabled=blocked on:click=move |_| {
                     let slot = ui.snapshot.with_untracked(|s| s.player);
                     ui.input(Request::Player { slot, reconnect: true });
@@ -135,6 +141,12 @@ fn Stage(ui: Ui) -> impl IntoView {
     let backdrop = RwSignal::new(preference("backdrop").unwrap_or_else(|| "checker".into()));
     let size = move || {
         ui.snapshot.with(|s| {
+            if s.world.is_some() {
+                return Some(zoom.get().map_or_else(
+                    || "--ratio:1.777778".into(),
+                    |z| format!("--ratio:1.777778;inline-size:{}px", 960. * z),
+                ));
+            }
             s.frame.as_ref().map(|f| {
                 let screen = if s.presentation.uses_canvas() {
                     ui.viewport.get().bounds()
@@ -187,8 +199,30 @@ fn Stage(ui: Ui) -> impl IntoView {
                 <option value="depth">"Depth test"</option>
             </select>
         </div>
-        <div class="viewport" data-backdrop=move || backdrop.get()>
-            <article style=size><super::post::Scene ui=ui backdrop=backdrop/><Canvas ui=ui/></article>
+        <div class="viewport" data-backdrop=move || backdrop.get()
+            class:comparing=move || ui.snapshot.with(|s| s.comparison.is_some())
+            class:reverse=move || ui.snapshot.with(|s| s.comparison.is_some_and(|other| other < s.player))>
+            <article class="active-pane" style=size>
+                <span class="player-label" hidden=move || ui.snapshot.with(|s| s.comparison.is_none())>
+                    {move || ui.snapshot.with(|s| format!("Player {} · Active", s.player+1))}
+                </span>
+                <super::post::Scene ui=ui backdrop=backdrop/><Canvas ui=ui/>
+            </article>
+            <article class="other-pane" hidden=move || ui.snapshot.with(|s| s.comparison.is_none())>
+                <span class="player-label">{move || ui.snapshot.with(|s| s.comparison.map(|p| format!("Player {}", p+1)))}</span>
+                <div inert=true>
+                    <div hidden=move ||ui.snapshot.with(|s| s.peer.as_ref().is_none_or(|p| p.frame.is_none() || p.world.is_some()))>
+                        <canvas id="peer-image" width="0"></canvas>
+                    </div>
+                    <super::world::WorldCanvas ui=ui peer=true/>
+                    <super::form::PeerFields ui=ui/>
+                    {move ||ui.snapshot.with(|s|s.peer_error.clone())}
+                </div>
+                <button id="focus-peer" aria-label="Focus other player"
+                    on:click=move |_| if let Some(slot)=ui.snapshot.with_untracked(|s| s.comparison) {
+                        ui.input(Request::Player {slot, reconnect:false});
+                    }></button>
+            </article>
         </div>
         <div class="readout">
             <p id="hint">{move || if ui.picking.get() { "Select a layer on the canvas · Esc to resume" }

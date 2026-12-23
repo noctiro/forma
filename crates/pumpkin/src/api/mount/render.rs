@@ -52,8 +52,8 @@ impl Mount {
     fn animation_events(&mut self, client: &Client, base: &Declaration, elapsed: Duration) {
         let id = match self.key {
             crate::Key::Page(id) => id,
-            crate::Key::WorldPanel(id) => {
-                client.panel_animation_events(id, None, &mut self.tracks, base, elapsed);
+            crate::Key::World(id) => {
+                client.panel_animation_events(id, &mut self.tracks, base, elapsed);
                 return;
             }
             crate::Key::Hud(_) => return,
@@ -172,7 +172,7 @@ impl Mount {
                 (Arc::clone(target), None, None, None)
             }
         };
-        if let Surface::WorldPanel { options, .. } = &mount.surface
+        if let Surface::World { options, .. } = &mount.surface
             && !options.interactive
         {
             forma_model::Capabilities::READ_ONLY_WORLD_PANEL.validate(base.indexed.tree())?;
@@ -189,7 +189,7 @@ impl Mount {
             }
         }
         let reduced = policy == forma_render::motion::MotionPolicy::Reduced;
-        if let Config::WorldPanel { reduced: flag, .. } = &mut config {
+        if let Config::World { reduced: flag, .. } = &mut config {
             *flag = reduced;
         }
         use forma_render::motion::MotionPlan;
@@ -197,9 +197,7 @@ impl Mount {
             && (base.transitions || base.has_images() || mount.tracks.has_exits())
         {
             let profile = match &mount.surface {
-                Surface::WorldPanel { profile, .. } | Surface::NativeDialog { profile, .. } => {
-                    *profile
-                }
+                Surface::World { profile, .. } | Surface::NativeDialog { profile, .. } => *profile,
                 _ => {
                     forma_model::Profile::new(forma_model::CANVAS_WIDTH, forma_model::CANVAS_HEIGHT)
                 }
@@ -353,7 +351,7 @@ impl Mount {
                     super::Frame::Canvas(hud) => {
                         Arc::make_mut(hud).bind_layout(&rt.index, tracks, elapsed)?
                     }
-                    super::Frame::WorldPanel(world) => {
+                    super::Frame::World(world) => {
                         Arc::make_mut(world).bind_layout(&rt.index, tracks, elapsed)?
                     }
                     _ => {}

@@ -7,7 +7,7 @@ use forma_model::{
     ActionId, EngineError, Font, Insets, Node, Paint, Profile, Rect, RichText, Size, Style,
     TextSpan, Typography,
 };
-use forma_scene::DrawOp;
+use forma_projection::DrawOp;
 
 #[test]
 fn local_draws_share_one_target_and_keep_paint_order() {

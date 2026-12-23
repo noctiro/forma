@@ -127,10 +127,8 @@ impl PressSource {
 
 fn press_feedback(ui: Ui, index: usize, source: PressSource) {
     let s = ui.snapshot.get_untracked();
-    if matches!(
-        s.presentation,
-        Presentation::Screen | Presentation::WorldPanel
-    ) && !ui.picking.get_untracked()
+    if matches!(s.presentation, Presentation::Screen)
+        && !ui.picking.get_untracked()
         && ui.pressed.get_untracked().is_none()
     {
         ui.pressed.set(Some(source));
@@ -209,10 +207,13 @@ pub(super) fn Canvas(ui: Ui) -> impl IntoView {
     let controls = control_keys(ui);
     view! {
         <div lang=move ||ui.snapshot.with(|s|s.locale.clone()) dir=move ||ui.snapshot.with(|s|s.direction.clone())
-            role="img" aria-label=image_label hidden=move || ui.snapshot.with(|s| s.frame.is_none())>
-            <canvas id="image" width="0"></canvas>
+            role="img" aria-label=image_label hidden=move || ui.snapshot.with(|s| s.frame.is_none() && s.world.is_none())>
+            <div hidden=move ||ui.snapshot.with(|s|s.world.is_some())>
+                <canvas id="image" width="0"></canvas>
+            </div>
+            <super::world::WorldCanvas ui=ui/>
         </div>
-        <div id="canvas" style=move ||uses_canvas().then(||{
+        <div id="canvas" hidden=move ||ui.snapshot.with(|s|s.world.is_some()) style=move ||uses_canvas().then(||{
             let vp=ui.viewport.get();
             format!("position:absolute;{}",style(vp.fitted(),vp.bounds()))
         }).or_else(||ui.snapshot.with(|s|s.frame.as_ref().map(|_|"position:absolute;inset:0".to_owned()))) class:hits=move || ui.regions.get() class:picking=move || ui.picking.get()
@@ -287,13 +288,7 @@ pub(super) fn Canvas(ui: Ui) -> impl IntoView {
     }
 }
 
-fn wheel(ui: Ui, event: &WheelEvent) {
-    if ui.picking.get_untracked() || ui.drag.with_untracked(Option::is_some) {
-        return;
-    }
-    let Some([x, y]) = point(ui, event) else {
-        return;
-    };
+pub(super) fn wheel_delta(event: &WheelEvent) -> [i32; 2] {
     let delta = |v: f64| if v == 0. { 0 } else { v.signum() as i32 * 24 };
     let dx = delta(if event.shift_key() && event.delta_x() == 0. {
         event.delta_y()
@@ -305,6 +300,17 @@ fn wheel(ui: Ui, event: &WheelEvent) {
     } else {
         delta(event.delta_y())
     };
+    [dx, dy]
+}
+
+fn wheel(ui: Ui, event: &WheelEvent) {
+    if ui.picking.get_untracked() || ui.drag.with_untracked(Option::is_some) {
+        return;
+    }
+    let Some([x, y]) = point(ui, event) else {
+        return;
+    };
+    let [dx, dy] = wheel_delta(event);
     let s = ui.snapshot.get_untracked();
     if s.frame
         .as_ref()
@@ -324,10 +330,8 @@ fn secondary(ui: Ui, event: &MouseEvent) {
         return;
     }
     let s = ui.snapshot.get_untracked();
-    if matches!(
-        s.presentation,
-        Presentation::Screen | Presentation::WorldPanel
-    ) && let Some(point) = point(ui, event)
+    if matches!(s.presentation, Presentation::Screen)
+        && let Some(point) = point(ui, event)
     {
         event.prevent_default();
         ui.input(Request::Secondary {

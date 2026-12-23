@@ -38,15 +38,33 @@ The [font book](../crates/engine/layout/src/text.rs) registers Inter once per bu
 
 The [theme model](../crates/engine/model/src/theme.rs) owns semantic tokens, typed style registrations and accessibility constraints. The [widget crate](../crates/widgets/src/styles.rs) supplies the built-in style types and interprets their parts. A plugin can register another Rust type without extending either crate. Cloning a theme shares its settings. The first style registration allocates the type map. Fixed styles are borrowed during resolution.
 
-A [program](../crates/engine/runtime/src/lib.rs) selects the default or a registered preset and applies the viewer's preferences. Preview caches that selection for one model snapshot and viewer. The game host includes the resulting preferences in the declaration cache key. Shared world panels always use the program default. The [resource pass](../crates/preview/src/workbench/build.rs) visits preset and contrast variants with the declared samples. Static layers keep their fixed design.
+A [program](../crates/engine/runtime/src/lib.rs) selects the default or a registered preset and applies the viewer's preferences. Preview caches that selection for one model snapshot and viewer. The game host includes the resulting preferences in the declaration cache key. World panels also inherit each observer’s settings. The [resource pass](../crates/preview/src/workbench/build.rs) visits preset and contrast variants with the declared samples. Static layers keep their fixed design.
 
 [Interaction patches](../crates/engine/render/src/plan/states.rs) match the owning control and each painted part by stable key. Layout measures the base once and projects distinct paint combinations on the same rectangles. Each part has at most eight combinations, including rest. The renderer shares the table across frame clones and changes fragments for the previous and next owners. The number of combinations per part is independent of the other controls.
 
 ### Surface lifetimes
 
-A program registers five kinds of surface. A player has one foreground page, which can be a screen, a native dialog or a native form. The host mounts HUD layers independently for each player and places world panels in a dimension. A panel can open a page without joining its navigation history.
+A program registers five kinds of surface. A player has one foreground page, which can be a screen, a native dialog or a native form. The host mounts HUD layers independently for each player and places world surfaces in a dimension. A panel can open a page without joining its navigation history.
 
 `CanvasFrame` is the shared drawing representation for screens and HUDs. `HudPlacement` validates passive content before placement. The screen routes pointer and keyboard input. A world panel uses a separate ray and `WorldPanelFrame`. A native dialog projects primary actions to hotspots in a `NativeDialogFrame`. A `NativeForm` sends field definitions directly to Minecraft.
+
+### World observation and display
+
+The following describes the current adapters. See [world architecture](world-architecture.md) for the ownership model, design constraints and remaining differences between the adapters.
+
+A [world mount](../crates/engine/runtime/src/world/mount.rs) belongs to one store and surface. Grant a login before presenting it. Use the current connection as well as the player ID. Leaving the observation radius preserves the timeline, clears capture and drops the resolved bindings. Revocation also discards the saved instance. A later login with the same player ID needs a fresh grant.
+
+The runtime groups equivalent theme preferences, accessibility settings, language and viewport state before resolving panels. A declaration can then split a group by a typed key or by login. Equivalent placements with the same motion history share a timeline. A late observer can join a running timeline. Each observer still gets an independent input token.
+
+For resource-pack eligibility, the server can query geometry bounds before composing a panel. The bounds include motion envelopes. When layout or motion has no reliable finite envelope, the query stays conservative. Each published world builds its picking index on demand. Inspection includes visible decorations, while input uses the interactive candidates. Changing a presentation or capture invalidates the affected selection. Motion refits affected leaves and ancestors in the existing index. The [bounds hierarchy](../crates/engine/spatial/src/index.rs) refits shared ancestors once per batch. A separate static hierarchy tests resource interest without retaining bindings. A retained picker snapshot keeps its original volumes through copy-on-write.
+
+Pumpkin queues delayed world messages on the placement. A message originating on a panel carries the logical namespace, connection and original session identity. Delivery resolves the current canvas, verifies the session and rechecks access. Replacing a canvas can preserve the session. Removing its namespace or revoking access retires the corresponding work. Application code sees the root mount identity. Closing a placement retires pending work and captures.
+
+The [spatial schedule](../crates/engine/spatial/src/tree.rs) lists active nodes and descendants in parent-first order. Sampling stages all candidate transforms before publishing them. When a track completes, the scheduler removes branches that no longer move. A generation-checked reverse map finds the current traversal slot. Resolved trees record each subtree’s exclusive end, panel indices and entrance indices. The low-level scheduler accepts interleaved siblings and descendants.
+
+The [preview adapter](../crates/preview/src/workbench/program.rs) measures and renders each panel independently. Each rectangle in the raster transport addresses a panel. The browser rasterizes panel-local pages of at most 1024 pixels per side and keeps separate caches for the two views. A stable panel can retain its baseline drawing while another animates. Scroll continuity follows panel namespaces across reordering. WebGL reuses textures when the backing canvas is unchanged and updates the atlas coordinates independently. The stage releases unused meshes and textures, including resources acquired before an upload failed. Repeated opaque and masked models can share an instance buffer. A camera change alone does not require a new matrix upload for a fixed model. The browser sends a camera ray and generation. The session checks the current ticket and dispatches to a panel using local pixel coordinates. Inspection can intersect a billboard even when ordinary input passes through it.
+
+The [Pumpkin adapter](../crates/pumpkin/src/api/scene.rs) drives one logical mount per program placement. Each published panel has a scoped ID and its own canvas for the current login. The placement holds a copy-on-write session directory indexed by connection and logical panel namespace. A physical child borrows that scope. Matching sets of native item and block displays share trackers. Sampling supplies one changed-node set per shared timeline. A partial publication keeps unaffected members and input routes, then detaches obsolete pairings before updating a display group. A transform-only update preserves the panel document. The [panel grid](../crates/pumpkin/src/world/grid.rs) queries public cells and cells belonging to the current connection. Input gates share a picker within that connection and placement. A pending replacement disables the old snapshot. The host rechecks snapshot identity after running custom geometry outside panel locks. The shared host routes interaction entity IDs to the owning plugin. The plugin checks login, visibility, operator access, reach, block occlusion and the current spatial hit before dispatch.
 
 ### HUD projection
 
@@ -135,7 +153,7 @@ Both program hosts use `Store::stage` to validate the command batch before publi
 
 Use `Program::with_model` or `Program::with_context` when the reducer needs the initiating viewer or the source of a message. A mounted update carries the player, connection, surface, mount and session identifiers. A direct store update has no viewer. Use a player ID for persistent model data, a connection ID for login state and a session ID for state tied to a specific presentation. Back navigation restores the original session.
 
-Use the `*_for_viewer` surface builders when the output depends on the current viewer. These builders receive the model and a `Viewer` and bypass shared view caching. An interactive personalized world requires `ScrollScope::PerViewer`. A viewer-independent world can choose `ScrollScope::Shared` to share its viewport too.
+Use `world::for_viewer` for individual content and `world::variant` for team content. Even the shared branches resolve their panels with each observer’s language, theme and viewport.
 
 Application code normally imports `forma::prelude::*`. The lower-level `forma::drawing` module exposes owned `Node<A>` trees, drawing types and rendering entry points. Use `View::from_node` when embedding a custom drawing inside a component. See [custom controls](../crates/forma/guide/components.md#compose-custom-controls) and [direct screens and handles](player-sessions.md#direct-screens-and-handles).
 
@@ -218,6 +236,21 @@ let mut atlas = catalog.finish()?;
 Bundle::new(Plugin::new("arena/Cargo.toml", "arena"))
     .plugin(Plugin::new("music/Cargo.toml", "music"))
     .publish(&mut atlas, "dist/server")?;
+```
+
+If each plugin already supplies a workbench, use `build_shared_atlas` to compile their samples together. Entry IDs stay local to each plugin. Use unique pack resource names, the same locale and identical baked and native font configurations. Each participant should validate the prepared index before publication.
+
+```rust
+use forma_tools::{Bundle, Plugin, preview::Coverage};
+
+let mut atlas = arena.build_shared_atlas(&[&music], Coverage::Quick)?;
+Bundle::new(Plugin::new("arena/Cargo.toml", "arena"))
+    .plugin(Plugin::new("music/Cargo.toml", "music"))
+    .publish_checked(&mut atlas, "dist/server", |index| {
+        arena.validate(index)?;
+        music.validate(index)?;
+        Ok(())
+    })?;
 ```
 
 In a standalone bundle, the plugin embeds the v1 index and ZIP hash. A shared bundle embeds the index in the host and the hash in each participant. Participants check the pack hash and delivery configuration against the `forma:runtime/v1` Pumpkin service. Each plugin retains its callbacks and state. The runtime routes input to the plugin that owns the surface.

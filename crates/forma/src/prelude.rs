@@ -52,9 +52,9 @@ pub use forma_post::PostEffect;
 pub use forma_render::{Anchor, HudPlacement, motion::MotionPolicy};
 pub use forma_runtime::{
     Command, ConnectionId, Effects, Model, MountId, NativeDialogMode, PlayerId, PostEffects,
-    Program, ScreenContext, ScreenSpec, ScrollScope, Session, SessionDiagnostic, SessionId,
-    SessionSample, StagedUpdate, Store, SurfaceId, SurfaceKind, SurfaceSpec, UpdateContext,
-    UpdateSource, Viewer, WindowId, WorldPanelOptions,
+    Program, ScreenContext, ScreenSpec, Session, SessionDiagnostic, SessionId, SessionSample,
+    StagedUpdate, Store, SurfaceId, SurfaceKind, SurfaceSpec, UpdateContext, UpdateSource, Viewer,
+    WindowId, WorldScope, WorldView, world,
 };
 pub use forma_widgets::{
     ChoiceRole, ToggleRole, accordion, alert, avatar, badge, button, canvas, card, checkbox,

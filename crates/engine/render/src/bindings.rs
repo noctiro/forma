@@ -1,7 +1,7 @@
 //! Bind typed declarations and translate hit points back to local coordinates.
 
 use forma_model::{ActionId, Bindings, MouseButton};
-use forma_scene::{Hit, Projection};
+use forma_projection::{Hit, Projection};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,13 +109,13 @@ impl Slots {
 #[derive(Debug)]
 pub(super) struct Targets {
     pub(super) hits: Vec<Hit>,
-    pub(super) cursors: Vec<forma_scene::CursorRegion>,
+    pub(super) cursors: Vec<forma_projection::CursorRegion>,
     slots: Slots,
 }
 
 impl Targets {
-    pub(super) fn shared(resolved: forma_scene::ResolvedHits) -> Arc<Self> {
-        let forma_scene::ResolvedHits {
+    pub(super) fn shared(resolved: forma_projection::ResolvedHits) -> Arc<Self> {
+        let forma_projection::ResolvedHits {
             targets: hits,
             cursors,
         } = resolved;
@@ -138,7 +138,7 @@ pub enum PointerTarget<'a> {
     /// An input binding or tooltip.
     Control(&'a Hit),
     /// An unbound visual hint or blocker.
-    Hint(&'a forma_scene::CursorRegion),
+    Hint(&'a forma_projection::CursorRegion),
     /// No target or hint covers this point.
     Background,
 }

@@ -16,15 +16,15 @@ fn roster(_: &()) -> View<'_, ()> {
         .scrollable(ScrollAxis::Vertical)
 }
 
-let panel = WorldPanelOptions::interactive(Profile::new(180, 100), ScrollScope::PerViewer);
+let panel = world::PanelOptions::new().resolution([180, 100]);
 let program = Program::new(|| (), |_, ()| {})
     .screen("roster", roster)
-    .world_panel("board", panel, roster);
+    .world("board", move |model| world::panel_with(roster(model), panel));
 program.validate()?;
 # Ok::<(), EngineError>(())
 ```
 
-Use `ScrollScope::Shared` for one position visible to everyone, or `PerViewer` for independent reading positions over the same model. `WorldPanelOptions::read_only(profile)` is suitable for a billboard. Aim at the list and turn the wheel. Sneaking selects the horizontal axis. In the preview, hold **Shift** for horizontal movement.
+Scroll positions are independent. To coordinate a list across players, store its controlled position in the model. In Minecraft, aim at a fixed panel and turn the wheel. Sneaking selects the horizontal axis.
 
 Use a bounded container with `.scrollable(ScrollAxis::Vertical)`, `Horizontal` or `Both` for content that fits in memory. Layout measures the children and clamps the offset. A nested viewport passes remaining scroll distance to its parent. Use stable keys for every viewport that should retain its position.
 
@@ -124,7 +124,7 @@ assert_eq!(app.viewport_samples().len(), 1);
 
 ## Store the position in the model
 
-To own the position, call `.controlled_scroll(position, Msg::Scroll)` on a scrollable view. The reducer can accept, adjust or ignore the proposal. Controlled positions in a shared model follow that model's ownership. For automatic per-player behavior, use a managed viewport with `PerViewer`.
+To own the position, call `.controlled_scroll(position, Msg::Scroll)` on a scrollable view. The reducer can accept, adjust or ignore the proposal. Controlled positions in a shared model follow that model's ownership. For automatic per-player behavior, use a managed viewport.
 
 ```rust
 use forma::prelude::*;
