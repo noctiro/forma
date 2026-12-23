@@ -3,7 +3,7 @@
 mod support;
 use forma::{
     drawing::*,
-    model::{Binding, Input, NodeId, Response},
+    model::{Binding, Capabilities, Input, NodeId, Response, View, Viewports},
     widgets::*,
 };
 
@@ -12,6 +12,25 @@ fn confirm<M>(binding: &Binding<M>) -> Option<M> {
         Response::Message(message) => Some(message),
         _ => None,
     }
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn drag<M>(
+    frame: &CanvasFrame<Binding<M>>,
+    key: &str,
+    phase: forma::prelude::DragPhase,
+    end: impl FnOnce(forma::model::Rect) -> [i32; 2],
+) -> Response<M> {
+    let hit = frame
+        .targets()
+        .iter()
+        .find(|hit| hit.area.key == key)
+        .unwrap();
+    let bounds = hit.visible_bounds();
+    let start = [bounds.left + 4, bounds.top + bounds.height / 2];
+    let capture = forma::runtime::input::DragCapture::begin(frame, hit.id.0, start).unwrap();
+    let (binding, input) = capture.event(frame, end(bounds), phase).unwrap();
+    binding.dispatch(&input)
 }
 
 #[test]
@@ -602,4 +621,319 @@ fn custom_slots_respect_explicit_size_position_and_absent_badges() {
             .iter()
             .any(|b| b.bounds == Rect::new(5, 7, 5, 7))
     );
+}
+
+#[test]
+fn switch_drags_toward_the_other_state_and_short_drags_click() {
+    let fonts = crate::support::fonts();
+    let frame = |checked, rtl| {
+        let view = column([switch("Music", checked, |v| v).key("music")]).key("settings");
+        let view = if rtl {
+            view.direction(forma::i18n::LayoutDirection::Rtl)
+        } else {
+            view
+        };
+        CanvasFrame::compile(
+            &Engine::new(&fonts),
+            &mut Atlas::default(),
+            view.resolve(&Theme::dark()).unwrap(),
+        )
+        .unwrap()
+    };
+    let horizontal = |delta: i32| {
+        move |bounds: forma::model::Rect| [bounds.left + 4 + delta, bounds.top + bounds.height / 2]
+    };
+
+    let off = frame(false, false);
+    assert_eq!(
+        drag(
+            &off,
+            "settings/music",
+            forma::prelude::DragPhase::Move,
+            horizontal(20)
+        ),
+        Response::Message(true)
+    );
+    assert_eq!(
+        drag(
+            &off,
+            "settings/music",
+            forma::prelude::DragPhase::End,
+            horizontal(2)
+        ),
+        Response::Message(true)
+    );
+    assert_eq!(
+        drag(
+            &off,
+            "settings/music",
+            forma::prelude::DragPhase::Cancel,
+            horizontal(20)
+        ),
+        Response::Ignored
+    );
+
+    let on = frame(true, false);
+    assert_eq!(
+        drag(
+            &on,
+            "settings/music",
+            forma::prelude::DragPhase::End,
+            horizontal(-20)
+        ),
+        Response::Message(false)
+    );
+    assert_eq!(
+        drag(
+            &on,
+            "settings/music",
+            forma::prelude::DragPhase::Move,
+            horizontal(20)
+        ),
+        Response::Ignored
+    );
+
+    let rtl = frame(false, true);
+    assert_eq!(
+        drag(
+            &rtl,
+            "settings/music",
+            forma::prelude::DragPhase::Move,
+            horizontal(-20)
+        ),
+        Response::Message(true)
+    );
+
+    let fixed = switch("Music", false, |v| v)
+        .key("music")
+        .resolve_for(&Theme::dark(), &Viewports::new(), Capabilities::WORLD_PANEL)
+        .unwrap();
+    assert!(fixed.tree().drag_action.is_none());
+    assert!(fixed.tree().action.is_some());
+}
+
+#[test]
+fn checkbox_and_toggle_button_drag_like_switches() {
+    let fonts = crate::support::fonts();
+    let frame = |button_kind, checked, rtl| {
+        let control: View<'_, bool> = if button_kind {
+            toggle_button("Music", checked, |v| v)
+        } else {
+            checkbox("Music", checked, |v| v)
+        };
+        let view = column([control.key("music")]).key("settings");
+        let view = if rtl {
+            view.direction(forma::i18n::LayoutDirection::Rtl)
+        } else {
+            view
+        };
+        CanvasFrame::compile(
+            &Engine::new(&fonts),
+            &mut Atlas::default(),
+            view.resolve(&Theme::dark()).unwrap(),
+        )
+        .unwrap()
+    };
+    let horizontal = |delta: i32| {
+        move |bounds: forma::model::Rect| [bounds.left + 4 + delta, bounds.top + bounds.height / 2]
+    };
+    for button_kind in [false, true] {
+        let off = frame(button_kind, false, false);
+        assert_eq!(
+            drag(
+                &off,
+                "settings/music",
+                forma::prelude::DragPhase::Move,
+                horizontal(20)
+            ),
+            Response::Message(true)
+        );
+        assert_eq!(
+            drag(
+                &off,
+                "settings/music",
+                forma::prelude::DragPhase::End,
+                horizontal(2)
+            ),
+            Response::Message(true)
+        );
+        assert_eq!(
+            drag(
+                &off,
+                "settings/music",
+                forma::prelude::DragPhase::Cancel,
+                horizontal(20)
+            ),
+            Response::Ignored
+        );
+        let on = frame(button_kind, true, false);
+        assert_eq!(
+            drag(
+                &on,
+                "settings/music",
+                forma::prelude::DragPhase::End,
+                horizontal(-20)
+            ),
+            Response::Message(false)
+        );
+        let rtl = frame(button_kind, false, true);
+        assert_eq!(
+            drag(
+                &rtl,
+                "settings/music",
+                forma::prelude::DragPhase::Move,
+                horizontal(-20)
+            ),
+            Response::Message(true)
+        );
+        let fixed = if button_kind {
+            toggle_button("Music", false, |v| v)
+        } else {
+            checkbox("Music", false, |v| v)
+        }
+        .key("music")
+        .resolve_for(&Theme::dark(), &Viewports::new(), Capabilities::WORLD_PANEL)
+        .unwrap();
+        assert!(fixed.tree().drag_action.is_none());
+        assert!(fixed.tree().action.is_some());
+    }
+}
+
+#[test]
+fn selection_controls_drag_to_neighbor_choices() {
+    let fonts = crate::support::fonts();
+    let items = || {
+        [
+            ("audio", text("Audio")),
+            ("video", text("Video")),
+            ("quests", text("Quests")),
+        ]
+    };
+    let compile = |view: View<'static, &'static str>, rtl: bool| {
+        let page = stack([view.key("control")]).key("page");
+        let page = if rtl {
+            page.direction(forma::i18n::LayoutDirection::Rtl)
+        } else {
+            page
+        };
+        CanvasFrame::compile(
+            &Engine::new(&fonts),
+            &mut Atlas::default(),
+            page.resolve(&Theme::dark()).unwrap(),
+        )
+        .unwrap()
+    };
+    let right = |bounds: forma::model::Rect| [bounds.right() + 5, bounds.top + bounds.height / 2];
+    let left = |bounds: forma::model::Rect| [bounds.left - 5, bounds.top + bounds.height / 2];
+    let down = |bounds: forma::model::Rect| [bounds.left + 4, bounds.bottom() + 5];
+    let up = |bounds: forma::model::Rect| [bounds.left + 4, bounds.top - 5];
+    let stay = |bounds: forma::model::Rect| [bounds.left + 6, bounds.top + bounds.height / 2];
+
+    let tab_frame = compile(tabs(items(), "audio", |key| key), false);
+    assert_eq!(
+        drag(
+            &tab_frame,
+            "page/control/audio",
+            forma::prelude::DragPhase::Move,
+            right
+        ),
+        Response::Message("video")
+    );
+    let tab_frame = compile(tabs(items(), "video", |key| key), false);
+    assert_eq!(
+        drag(
+            &tab_frame,
+            "page/control/video",
+            forma::prelude::DragPhase::Move,
+            left
+        ),
+        Response::Message("audio")
+    );
+    let tab_frame = compile(tabs(items(), "video", |key| key), false);
+    assert_eq!(
+        drag(
+            &tab_frame,
+            "page/control/audio",
+            forma::prelude::DragPhase::End,
+            stay
+        ),
+        Response::Message("audio")
+    );
+    let tab_frame = compile(tabs(items(), "audio", |key| key), false);
+    assert_eq!(
+        drag(
+            &tab_frame,
+            "page/control/quests",
+            forma::prelude::DragPhase::Move,
+            right
+        ),
+        Response::Ignored
+    );
+    assert_eq!(
+        drag(
+            &tab_frame,
+            "page/control/audio",
+            forma::prelude::DragPhase::Cancel,
+            right
+        ),
+        Response::Ignored
+    );
+    let rtl_frame = compile(tabs(items(), "audio", |key| key), true);
+    assert_eq!(
+        drag(
+            &rtl_frame,
+            "page/control/audio",
+            forma::prelude::DragPhase::Move,
+            left
+        ),
+        Response::Message("video")
+    );
+
+    let segmented = compile(segmented_control(items(), "audio", |key| key), false);
+    assert_eq!(
+        drag(
+            &segmented,
+            "page/control/audio",
+            forma::prelude::DragPhase::Move,
+            right
+        ),
+        Response::Message("video")
+    );
+
+    let radio = compile(radio_group(items(), "audio", |key| key), false);
+    assert_eq!(
+        drag(
+            &radio,
+            "page/control/audio",
+            forma::prelude::DragPhase::Move,
+            down
+        ),
+        Response::Message("video")
+    );
+    let radio = compile(radio_group(items(), "video", |key| key), false);
+    assert_eq!(
+        drag(
+            &radio,
+            "page/control/video",
+            forma::prelude::DragPhase::Move,
+            up
+        ),
+        Response::Message("audio")
+    );
+    let radio = compile(radio_group(items(), "video", |key| key), false);
+    assert_eq!(
+        drag(
+            &radio,
+            "page/control/audio",
+            forma::prelude::DragPhase::End,
+            stay
+        ),
+        Response::Message("audio")
+    );
+
+    let fixed = tabs(items(), "audio", |key| key)
+        .key("control")
+        .resolve_for(&Theme::dark(), &Viewports::new(), Capabilities::WORLD_PANEL)
+        .unwrap();
+    assert!(fixed.tree().children[0].drag_action.is_none());
 }

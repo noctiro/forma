@@ -3,8 +3,8 @@ use crate::styles::{
     ChoiceItemStyle, MenuItemStyle, RadioGroupStyle, SegmentedControlStyle, TabsStyle,
 };
 use forma_model::{
-    Align, Background, Binding, Color, Context, EngineError, HitBehavior, Layout, Node, PaintPatch,
-    PartStyle, Position, Response, Rgba, Role, Tone, View,
+    Align, Background, Binding, Color, Context, DragPhase, EngineError, HitBehavior, Input, Layout,
+    Node, PaintPatch, PartStyle, Position, Response, Rgba, Role, Tone, View,
 };
 use std::sync::Arc;
 
@@ -142,7 +142,8 @@ where
     K: std::fmt::Display + PartialEq + Clone + Send + Sync + 'static,
 {
     let change = Arc::new(change);
-    let items = items.into_iter();
+    let items: Vec<_> = items.into_iter().collect();
+    let keys: Arc<Vec<K>> = Arc::new(items.iter().map(|(key, _)| key.clone()).collect());
     let role = kind.group_role();
     let layout = if kind.horizontal() {
         Layout::Row
@@ -152,27 +153,66 @@ where
     let mut group = ctx.node().role(role).layout(layout);
     group
         .children
-        .reserve_exact(items.size_hint().0 + usize::from(style.is_some() && kind.horizontal()));
-    for (slot, (key, content)) in items.enumerate() {
+        .reserve_exact(items.len() + usize::from(style.is_some() && kind.horizontal()));
+    for (slot, (key, content)) in items.into_iter().enumerate() {
         let selected = &key == active;
         let checked = kind.role() == Role::Radio && selected;
         let change = Arc::clone(&change);
+        let keys = Arc::clone(&keys);
+        let active = (*active).clone();
         let choice = match style {
             Some(style) => View::compose(move |ctx| item_node(ctx, content, style, kind)),
             None => content,
         };
-        let choice =
-            choice
-                .key(&key)
-                .checked(checked)
-                .selected(selected)
-                .modify(move |mut node| {
-                    node.state.selected = selected;
-                    node.state.checked = checked;
-                    node.role(kind.role()).on_click(Binding::new(move |_| {
-                        Response::Message(change(key.clone()))
-                    }))
-                });
+        let choice = choice
+            .key(&key)
+            .checked(checked)
+            .selected(selected)
+            .try_modify_with(move |ctx, mut node| {
+                let rtl = ctx.i18n.direction().is_rtl();
+                let drag_change = Arc::clone(&change);
+                let click_change = Arc::clone(&change);
+                node.state.selected = selected;
+                node.state.checked = checked;
+                node = node.role(kind.role()).on_click(Binding::new(move |_| {
+                    Response::Message(click_change(key.clone()))
+                }));
+                if ctx.capabilities.drag {
+                    node = node.on_drag(Binding::new(move |input| {
+                        let Input::Drag(event) = input else {
+                            return Response::Ignored;
+                        };
+                        if event.phase == DragPhase::Cancel {
+                            return Response::Ignored;
+                        }
+                        let (forward, backward) = if kind.horizontal() {
+                            if rtl {
+                                (event.position[0] < 0, event.position[0] >= event.size[0])
+                            } else {
+                                (event.position[0] >= event.size[0], event.position[0] < 0)
+                            }
+                        } else {
+                            (event.position[1] >= event.size[1], event.position[1] < 0)
+                        };
+                        let next = if forward {
+                            slot.checked_add(1).and_then(|index| keys.get(index))
+                        } else if backward {
+                            slot.checked_sub(1).and_then(|index| keys.get(index))
+                        } else if event.phase == DragPhase::End {
+                            keys.get(slot)
+                        } else {
+                            None
+                        };
+                        match next {
+                            Some(next) if next != &active => {
+                                Response::Message(drag_change(next.clone()))
+                            }
+                            _ => Response::Ignored,
+                        }
+                    }));
+                }
+                Ok(node)
+            });
         group.children.push(ctx.child(slot, choice)?);
     }
     Ok(group)

@@ -3,8 +3,8 @@ use super::progress::slider_track;
 use super::row;
 use crate::styles::{ButtonStyle, CheckboxStyle, SwitchStyle, interactive_part};
 use forma_model::{
-    Affine2, Align, Binding, Color, Direction, EngineError, Input, Layout, Node, Response, Role,
-    View,
+    Affine2, Align, Binding, Color, Direction, DragEvent, DragPhase, EngineError, Input, Layout,
+    Node, Response, Role, View,
 };
 use std::{ops::RangeInclusive, sync::Arc};
 
@@ -138,18 +138,55 @@ pub fn toggleable<'a, M: 'static>(
     checked: bool,
     change: impl Fn(bool) -> M + Send + Sync + 'static,
 ) -> View<'a, M> {
+    let change = Arc::new(change);
     content
         .checked(checked)
         .try_modify_with(move |ctx, mut node| {
             node.state.checked = ctx.control.checked;
-            let next = !ctx.control.checked;
-            Ok(node
-                .role(role.into())
-                .on_click(Binding::new(move |_| Response::Message(change(next)))))
+            let current = ctx.control.checked;
+            let rtl = ctx.i18n.direction().is_rtl();
+            let threshold = match role {
+                ToggleRole::Switch => {
+                    let style = ctx.style::<SwitchStyle>();
+                    let [w, h] = style.track_size.unwrap_or([30, 16]);
+                    let h = h.max(5);
+                    let w = w.max(h);
+                    let inset = style.inset.unwrap_or(2).min((h - 1) / 2);
+                    let inner = h - 2 * inset;
+                    let [tw, _] = style.thumb_size.unwrap_or([inner, inner]);
+                    let tw = tw.clamp(1, w - 2 * inset);
+                    (i32::from(w - 2 * inset - tw) / 2).max(4)
+                }
+                ToggleRole::Checkbox => {
+                    let square = ctx.style::<CheckboxStyle>();
+                    (i32::from(square.size.unwrap_or(16).max(2)) / 2).max(4)
+                }
+                ToggleRole::Toggle => 8,
+            };
+            let click_change = Arc::clone(&change);
+            node = node.role(role.into()).on_click(Binding::new(move |_| {
+                Response::Message(click_change(!current))
+            }));
+            if ctx.capabilities.drag {
+                let drag_change = Arc::clone(&change);
+                node = node.on_drag(Binding::new(move |input| {
+                    let Input::Drag(event) = input else {
+                        return Response::Ignored;
+                    };
+                    let threshold = if role == ToggleRole::Toggle {
+                        (event.size[0] / 4).clamp(4, 16)
+                    } else {
+                        threshold
+                    };
+                    drag_toggle(event, current, &*drag_change, threshold, rtl)
+                }));
+            }
+            Ok(node)
         })
 }
 
-/// Emit the requested check state from a button.
+/// Emit the requested check state from a button. On a surface that reports
+/// drags, a horizontal drag toward the other state also emits the proposed value.
 pub fn toggle_button<'a, M: 'static>(
     label: impl Into<View<'a, M>>,
     checked: bool,
@@ -161,6 +198,9 @@ pub fn toggle_button<'a, M: 'static>(
 /// Show a boolean setting and emit the proposed next value on activation.
 ///
 /// Store the new value in the model and pass it back on the next render.
+/// On a surface that reports drags, dragging toward the other state also emits
+/// the proposed value. Releasing before the drag crosses the threshold behaves
+/// like a click.
 /// Use [`checkbox`] for a check mark or [`toggle_button`] for a selected button.
 #[doc(alias = "toggle")]
 pub fn switch<'a, M: 'static>(
@@ -171,7 +211,8 @@ pub fn switch<'a, M: 'static>(
     toggle(label.into(), checked, change, ToggleKind::Switch)
 }
 
-/// Emit the requested check state.
+/// Emit the requested check state. On a surface that reports drags, a
+/// horizontal drag toward the other state also emits the proposed value.
 pub fn checkbox<'a, M: 'static>(
     label: impl Into<View<'a, M>>,
     checked: bool,
@@ -356,6 +397,34 @@ fn toggle<'a, M: 'static>(
         Ok(node)
     });
     toggleable(role, content, checked, change)
+}
+
+fn drag_toggle<M: 'static, F: Fn(bool) -> M>(
+    event: &DragEvent,
+    checked: bool,
+    change: &F,
+    threshold: i32,
+    rtl: bool,
+) -> Response<M> {
+    if event.phase == DragPhase::Cancel {
+        return Response::Ignored;
+    }
+    let distance = event.position[0] - event.start[0];
+    let distance = if rtl { -distance } else { distance };
+    let next = if distance >= threshold {
+        true
+    } else if distance <= -threshold {
+        false
+    } else if event.phase == DragPhase::End {
+        !checked
+    } else {
+        return Response::Ignored;
+    };
+    if next == checked {
+        Response::Ignored
+    } else {
+        Response::Message(change(next))
+    }
 }
 
 /// A number control with keyboard and pointer steps.
