@@ -46,7 +46,7 @@ The view derives the button’s enabled state from the score. `update` enforces 
 ## Follow one click through a frame
 
 1. **Declare.** The editor reads 98 and returns a `View` with **Add point** enabled.
-2. **Resolve.** Forma applies the theme, locale and surface capabilities. It separates the controls into an owned tree and a [table of actions](../crates/forma/guide/resolution.md).
+2. **Resolve.** Forma selects the observer’s [design](../crates/forma/guide/layout.md#start-from-a-design-system) at the surface boundary, then applies theme, locale and surface capabilities. It separates the controls into an owned tree and a [table of actions](../crates/forma/guide/resolution.md).
 3. **Lay out and draw.** Layout assigns rectangles. The renderer uses them for both pixels and hit regions. The host publishes the frame with its bindings.
 4. **Dispatch.** Alex clicks the button. The host checks that the target still belongs to the current mount and frame. The binding produces `Msg::AddPoint`.
 5. **Update.** The host runs `update`, validates any returned commands and accepts the change. All three surfaces now read 99. The editor disables the button. Sam keeps the same page and focus.
@@ -61,7 +61,7 @@ The view derives the button’s enabled state from the score. `update` enforces 
 | Personal settings | A host per connection, or an entry keyed by `ConnectionId` | Until the plugin clears it on disconnect |
 | A preference that survives reconnects | An entry keyed by `PlayerId` | While the host lives. Save it in the plugin for persistence across restarts. |
 | Pending work for one opening | The `WindowId` returned by `UpdateContext::window()` | A new mount or connection gets a different window, including on `Back`. |
-| Focus and scroll position | The page’s `Session` and stable control keys | `Back` restores the saved session. A new mount starts fresh. |
+| Focus, control drafts and scroll position | The page’s `Session` and stable control keys | `Back` restores the saved session. A new mount starts fresh. |
 | Board visibility and edit permissions | The plugin’s panel access rules and message filter | Checked on the server |
 
 Both `Program::with_context` and `Program::with_model` identify who sent a message. Choose `with_model` when a message can return commands without changing shared data. In the scoreboard, `Edit` opens one player’s page and `AddPoint` writes to the match.

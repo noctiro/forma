@@ -131,10 +131,12 @@ pub enum Shortcut {
     PageUp,
     /// Next viewport.
     PageDown,
+    /// Dismiss the active overlay.
+    Escape,
 }
 impl Shortcut {
     /// Stable routing order for compiled controls.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Up,
         Self::Left,
         Self::Down,
@@ -147,6 +149,7 @@ impl Shortcut {
         Self::End,
         Self::PageUp,
         Self::PageDown,
+        Self::Escape,
     ];
     /// Resolve a host key without relying on physical keyboard codes.
     pub const fn new(direction: Direction, shift: bool) -> Self {
@@ -288,11 +291,13 @@ impl Input {
     }
 }
 
-/// A handler produces an application message or updates only the originating viewport.
+/// An activation can update the originating session and emit an application message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Response<M> {
     /// Pass this message to the application update function.
     Message(M),
+    /// Update one local draft and optionally submit an application message.
+    Local(crate::LocalChange, Option<M>),
     /// Update only the originating mount's viewport and optional focus.
     Scroll {
         /// Path of the viewport to change.
@@ -465,6 +470,7 @@ impl<M> Binding<M> {
         Binding::with_viewports(move |input, positions, id| {
             match self.dispatch_in(input, positions, id) {
                 Response::Message(msg) => Response::Message(f(msg)),
+                Response::Local(change, msg) => Response::Local(change, msg.map(|m| f(m))),
                 Response::Scroll {
                     viewport,
                     position,

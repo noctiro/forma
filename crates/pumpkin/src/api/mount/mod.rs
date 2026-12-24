@@ -218,11 +218,25 @@ impl Mount {
             }
             (Key::Page(id), Surface::NativeDialog { .. }) => {
                 if let Some(p) = publication {
-                    rt.revision(self.player()?.as_ref(), id)?;
+                    let player = self.player()?;
                     let mut session = crate::lock(&p.session);
-                    if session.has_pending_requests() || !session.diagnostics().is_empty() {
-                        Arc::make_mut(&mut session).publish(p.sample, &[], None);
-                    }
+                    rt.pages.with_frame(Connection::of(&player)?, |page| {
+                        if page.id != id {
+                            return Err(Error::Expired);
+                        }
+                        if !session.locals().is_empty()
+                            || session.has_pending_requests()
+                            || !session.diagnostics().is_empty()
+                        {
+                            if let crate::runtime::PageState::LiveNativeDialog(dialog) = &page.state
+                            {
+                                Arc::make_mut(&mut session).publish_dialog(p.sample, &dialog.frame);
+                            } else {
+                                Arc::make_mut(&mut session).publish(p.sample, &[], None);
+                            }
+                        }
+                        Ok(())
+                    })?;
                 }
             }
             _ => {}

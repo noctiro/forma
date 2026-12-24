@@ -77,6 +77,8 @@ pub struct PaintPatch {
     pub background: Option<BackgroundPatch>,
     /// Inherited label color.
     pub foreground: Option<ColorValue>,
+    /// Override corner radii without changing layout.
+    pub corners: Option<crate::Corners>,
     /// Outline replacement. A zero width removes it.
     pub border: Option<Border>,
     /// Shadow replacement.
@@ -141,6 +143,11 @@ impl PaintPatch {
         self.foreground = Some(fg.into());
         self
     }
+    /// Change the silhouette without changing the control's layout.
+    pub fn corners(mut self, corners: crate::Corners) -> Self {
+        self.corners = Some(corners);
+        self
+    }
     /// Override the border.
     pub fn border(mut self, width: u16, color: Rgba) -> Self {
         self.border = Some(Border { width, color });
@@ -190,6 +197,7 @@ impl PaintPatch {
             None => {}
         }
         self.foreground = later.foreground.or(self.foreground);
+        self.corners = later.corners.or(self.corners);
         self.border = later.border.or(self.border);
         self.shadow = later.shadow.or(self.shadow);
         self.tint = later.tint.or(self.tint);
@@ -217,6 +225,9 @@ impl PaintPatch {
                 }
             }
             _ => {}
+        }
+        if let Some(corners) = self.corners {
+            style.appearance.corners = corners;
         }
         if let Some(border) = self.border {
             style.appearance.border = (border.width > 0).then_some(border)
@@ -347,6 +358,7 @@ impl PartStyle {
             if patch.background.is_none()
                 && patch.image.is_none()
                 && patch.tint.is_none()
+                && patch.corners.is_none()
                 && patch.border.is_none()
                 && patch.shadow.is_none()
                 && patch.opacity.is_none()

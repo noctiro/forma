@@ -27,9 +27,9 @@ Other events can change only the local session. An update can also return comman
 | --- | --- |
 | `Program<S, M, E>` | Immutable declarations, theme, initial model factory and update function. Hosts can share the declaration. |
 | `Store<S>` | One model and revision. `program.store()` creates a fresh instance. A model write increments the revision once per update. |
-| `Session` | Local state for a mounted surface, including virtual viewport positions. Independent of the model. |
+| `Session` | Local state for a mounted surface, including virtual viewport positions and the open popup owner. Independent of the model. |
 | `View<'a, M>` | A single-use declaration. It can borrow from the current model and resolves into an owned `Resolved<Binding<M>>`. |
-| `Binding<M>` | Converts an `Input` into a message, a viewport change or an ignored event. It can outlive the view function. `Binding::fixed()` borrows a stored message without calling an event handler. |
+| `Binding<M>` | Converts an `Input` into a message, a local viewport or popup change, or an ignored event. A menu choice can close the popup and emit a message together. It can outlive the view function. `Binding::fixed()` borrows a stored message without calling an event handler. |
 | `Effects<M, E>` | Ordered commands for the host. Return `()` for a plain update. |
 
 ### Theme resolution and feedback
@@ -37,6 +37,10 @@ Other events can change only the local session. An update can also return comman
 The [font book](../crates/engine/layout/src/text.rs) registers Inter once per build catalog, then loads project fonts. It stores shaped lines and prepares glyph masks only for the build. Sealing discards the masks from the text catalog. The runtime finds a paragraph by text, typography and constraint. A complete single line can reuse its glyph ID at a new width. Wrapped and truncated text requires a matching sample.
 
 The [theme model](../crates/engine/model/src/theme.rs) owns semantic tokens, typed style registrations and accessibility constraints. The [widget crate](../crates/widgets/src/styles.rs) supplies the built-in style types and interprets their parts. A plugin can register another Rust type without extending either crate. Cloning a theme shares its settings. The first style registration allocates the type map. Fixed styles are borrowed during resolution.
+
+[Design implementations](../crates/widgets/src/design.rs) select structure and input when a page calls `ui.switch` or `ui.picker`. [Installation](../crates/forma/src/design.rs) binds a surface builder per distinct design type and reuses that builder across color variants. The observer's resolved root theme carries the builder index. Local style edits leave the bound UI unchanged.
+
+`Context::local` reads a session draft at a stable owner and Rust type. Inputs produce `Response::Local` with an optional message. Successful publication drops unread drafts while late frames preserve newer requests. Explicit local samples let resource discovery compile alternate states on a cloned session without executing a callback. The anchored picker shares modal focus, dismissal shortcuts and button implementations with the rest of the design.
 
 A [program](../crates/engine/runtime/src/lib.rs) selects the default or a registered preset and applies the viewer's preferences. Preview caches that selection for one model snapshot and viewer. The game host includes the resulting preferences in the declaration cache key. World panels also inherit each observer’s settings. The [resource pass](../crates/preview/src/workbench/build.rs) visits preset and contrast variants with the declared samples. Static layers keep their fixed design.
 
@@ -117,7 +121,7 @@ Pumpkin batches adjacent wheel packets for one connection, mount, interaction re
 
 Regular viewports move retained layers. A virtual list binds a document-level action and builds only its visible rows plus overscan. An application-controlled viewport emits a `ScrollRequest`. A session stores logical coordinates and keyed anchors. The renderer owns the short-lived offset of the materialized window. An explicit position from a session takes precedence over a previous frame when a command resets the offset.
 
-The [session](../crates/engine/runtime/src/session.rs) commits offsets, anchors and one-shot requests when the host publishes a frame. A failed draw leaves requests available for retry. Take a `SessionSample` with `Session::sample_requests()` when resolving a declaration. Call `Session::publish(sample, regions, focus)` after the host accepts that declaration. The sample belongs to one session and one publication and can acknowledge only the requests it observed. A cache hit still acknowledges a new declaration. Animation samples, input feedback and retransmissions of older frames do not acknowledge requests or reopen failed input routes. Inspect `Session::diagnostics()` for missing targets, missing viewports, missing focus and requests directed at application-controlled positions.
+The [session](../crates/engine/runtime/src/session.rs) commits offsets, anchors and one-shot requests when the host publishes a frame. A failed draw leaves requests available for retry. Take a `SessionSample` with `Session::sample_requests()` when resolving a declaration. After accepting a screen, call `Session::publish_screen(sample, frame, focus)` to clear any popup whose owner has left the active layout. Other surfaces use `Session::publish(sample, regions, focus)`. The sample belongs to one session and one publication and can acknowledge only the requests it observed. A cache hit still acknowledges a new declaration. Animation samples, input feedback and retransmissions of older frames do not acknowledge requests or reopen failed input routes. Inspect `Session::diagnostics()` for missing targets, missing viewports, missing focus and requests directed at application-controlled positions.
 
 Declared viewports retain their position even behind a modal. Each session also keeps up to 32 inactive positions by default. Use `set_retention` to adjust the limit or `clear_inactive` to discard all absent positions.
 

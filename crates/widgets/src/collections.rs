@@ -1,5 +1,6 @@
 //! Collections and disclosure patterns are compositions of ordinary views.
-use super::{button, column, grid};
+use super::{column, grid};
+use crate::design::{Design, Standard, Ui};
 use forma_model::{Boundary, Direction, Layout, Position, Role, Side, Size, View, ZLayer};
 
 /// A group of semantic list items.
@@ -35,22 +36,74 @@ pub fn accordion<'a, M: 'static>(
     content: View<'a, M>,
     change: impl Fn(bool) -> M + Send + Sync + 'static,
 ) -> View<'a, M> {
-    let header = button(header);
+    design_accordion(
+        Ui::<Standard>::default(),
+        header.into(),
+        expanded,
+        content,
+        change,
+    )
+}
+pub(crate) fn design_accordion<'a, M: 'static>(
+    ui: Ui<impl Design>,
+    header: View<'a, M>,
+    expanded: bool,
+    content: View<'a, M>,
+    change: impl Fn(bool) -> M + Send + Sync + 'static,
+) -> View<'a, M> {
     View::compose(move |ctx| {
         let expanded = ctx.control.expanded;
-        let header = header.on_input(move |_| change(!expanded));
+        let style = ctx.style::<crate::styles::AccordionStyle>();
+        let rtl = ctx.i18n.direction().is_rtl();
+        let header = if style.chevron {
+            let arrow = View::compose(move |ctx| {
+                let ink = ctx.foreground.resolve(ctx.theme);
+                let [a, b, c] = if expanded {
+                    [[2, 5], [7, 10], [12, 5]]
+                } else if rtl {
+                    [[9, 2], [4, 7], [9, 12]]
+                } else {
+                    [[5, 2], [10, 7], [5, 12]]
+                };
+                ctx.node().size(14, 14).try_draw(|p| {
+                    p.line(a, b, 2, ink)?;
+                    p.line(b, c, 2, ink)
+                })
+            });
+            crate::row([header, arrow])
+                .width(Size::Percent(100))
+                .justify(forma_model::Align::SpaceBetween)
+                .align(forma_model::Align::Center)
+                .modify(|mut row| {
+                    row.label = row.children[0].semantic_label();
+                    row
+                })
+        } else {
+            header
+        };
+        let header = ui.button_with(
+            header,
+            forma_model::Binding::new(move |_| forma_model::Response::Message(change(!expanded))),
+        );
         let mut trigger = ctx.child(0, header.expanded(expanded))?;
+        if let Some(radius) = style.radius {
+            trigger = trigger.rounded(radius);
+        }
         if ctx.capabilities.keyboard
             && let Some(activate) = trigger.action.clone()
         {
-            let direction = if expanded {
+            let direction = if expanded != rtl {
                 Direction::Left
             } else {
                 Direction::Right
             };
             trigger = trigger.on_shortcut(direction, activate);
         }
-        let mut group = ctx.node().layout(Layout::Column).child(trigger);
+        let mut group = ctx
+            .node()
+            .layout(Layout::Column)
+            .gap(style.gap)
+            .child(trigger);
         if expanded {
             group.children.push(ctx.child(1, content)?);
         }
@@ -61,9 +114,15 @@ pub fn accordion<'a, M: 'static>(
 
 /// Nested keyed disclosures with a shared indentation step.
 pub fn tree<'a, M: 'static>(branches: impl IntoIterator<Item = View<'a, M>> + 'a) -> View<'a, M> {
-    list(branches)
+    design_tree(Ui::<Standard>::default(), branches)
+}
+pub(crate) fn design_tree<'a, M: 'static>(
+    ui: Ui<impl Design>,
+    branches: impl IntoIterator<Item = View<'a, M>> + 'a,
+) -> View<'a, M> {
+    ui.list(branches)
         .role(Role::Tree)
-        .style_with(|t, s| s.padding = forma_model::Insets::new(0, 0, 0, t.metrics.spaces[3]))
+        .style_with(|t, s| s.padding = forma_model::Insets::new(0, 0, 0, t.metrics.indent()))
 }
 
 /// A focused group of selectable actions.
@@ -76,10 +135,14 @@ pub fn menu<'a, M: 'static>(items: impl IntoIterator<Item = View<'a, M>> + 'a) -
                 .padding(
                     style
                         .padding
-                        .unwrap_or_else(|| forma_model::Insets::all(ctx.theme.metrics.spaces[1])),
+                        .unwrap_or_else(|| forma_model::Insets::all(ctx.theme.metrics.item_gap())),
                 )
-                .rounded(style.radius.unwrap_or(ctx.theme.decoration.radii[2]))
-                .gap(style.gap.unwrap_or(ctx.theme.metrics.spaces[1]))
+                .rounded(
+                    style
+                        .radius
+                        .unwrap_or_else(|| ctx.theme.decoration.menu_radius()),
+                )
+                .gap(style.gap.unwrap_or_else(|| ctx.theme.metrics.item_gap()))
                 .bg_rgb(ctx.theme.color(forma_model::Color::Surface));
             node.style.z_layer = Some(ZLayer::Floating);
             Ok(style.body.apply(ctx, node))

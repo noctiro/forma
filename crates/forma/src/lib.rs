@@ -28,14 +28,15 @@
 //!     };
 //! }
 //!
-//! fn view(muted: &bool) -> View<'_, Msg> {
+//! fn view(ui: Ui<impl Design>, muted: &bool) -> View<'_, Msg> {
 //!     column([
-//!         switch("Mute music", *muted, Msg::SetMuted),
-//!         button("Reset").enabled(*muted).on_press(Msg::Reset),
+//!         ui.switch("Mute music", *muted, Msg::SetMuted),
+//!         ui.button("Reset", Msg::Reset).enabled(*muted),
 //!     ]).gap(12)
 //! }
 //!
-//! let app = Program::new(|| false, update).screen("audio", view);
+//! let app = Program::new(|| false, update).design(design::standard(Theme::dark()),
+//!     |app, ui| app.screen("audio", move |state| view(ui, state)));
 //! app.validate()?;
 //! let mut store = app.store();
 //! let _ = store.update(&app, Msg::SetMuted(true)).expect("model update");
@@ -80,6 +81,14 @@
 //!
 //! Use `forma_tools` to preview and package the UI and `forma_pumpkin` to run it in your plugin.
 //! Both accept the same [`runtime::Program`].
+pub mod design;
+/// Building blocks for custom implementations and stateful interactions.
+pub mod foundation {
+    pub use forma_model::{Binding, Context, Input, Local, LocalChange, Response};
+    pub use forma_widgets::{
+        ChoiceRole, ToggleRole, choice_group, picker, slider_with, switch, toggleable, virtual_list,
+    };
+}
 pub mod drawing;
 pub use forma_assets as assets;
 pub use forma_font_compiler as font_compiler;
@@ -108,6 +117,9 @@ pub use forma_render::motion;
 
 /// Design tokens, typed widget styles and state paint.
 pub mod theme {
+    mod activity;
+    pub mod liquid_glass;
+    pub mod material;
     pub use forma_model::{
         Accessibility, BackgroundPatch, Color, ColorValue, ControlSize, Decoration, Feedback,
         FillValue, ImagePatch, Metrics, MotionSettings, PaintPatch, Palette, PartStyle,
@@ -115,9 +127,10 @@ pub mod theme {
         TypeScale,
     };
     pub use forma_widgets::styles::{
-        AlertStyle, BadgeStyle, ButtonStyle, ButtonVariant, CardStyle, CheckboxStyle,
-        ChoiceItemStyle, ItemSlotStyle, LabelStyle, MenuItemStyle, MenuStyle, ModalStyle,
-        PanelStyle, ProgressBarStyle, ProgressRingStyle, RadioGroupStyle, Scrim, ScrollBarStyle,
-        SegmentedControlStyle, SliderStyle, SwitchStyle, TabsStyle, ToastStyle, TooltipStyle,
+        AccordionStyle, AlertStyle, BadgeStyle, ButtonStyle, ButtonVariant, CardStyle,
+        CheckboxStyle, ChoiceItemStyle, ChoiceListStyle, ItemSlotStyle, LabelStyle, MenuItemStyle,
+        MenuStyle, ModalStyle, PanelStyle, ProgressBarStyle, ProgressRingStyle, RadioGroupStyle,
+        RadioMark, Scrim, ScrollBarStyle, SegmentedControlStyle, SliderStyle, StepperStyle,
+        StripShape, SwitchStyle, TabsStyle, ToastStyle, TooltipStyle,
     };
 }

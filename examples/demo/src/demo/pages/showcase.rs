@@ -43,7 +43,8 @@ impl Ui {
         enabled: bool,
     ) -> Widget {
         self.component(
-            forma::widgets::switch(label.to_owned(), on, move |_| action)
+            self.components
+                .switch(label.to_owned(), on, move |_| action)
                 .key(key)
                 .enabled(enabled)
                 .customize::<forma::theme::SwitchStyle>(|s| s.track_size = Some([44, 24])),

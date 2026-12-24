@@ -974,3 +974,150 @@ fn tooltip_entry_and_explicit_motion_validate_together() {
     assert!(project(Animation::slide_from_y(4)).is_ok());
     assert!(project(Animation::fade_out()).is_err());
 }
+
+#[test]
+fn switches_commit_a_directional_drag_once_and_keep_primary_activation() {
+    let theme = Theme::light();
+    let ui = Ui::<design::Material>::default();
+    for (direction, sign) in [(LayoutDirection::Ltr, 1), (LayoutDirection::Rtl, -1)] {
+        for checked in [true, false] {
+            let view = ui
+                .switch("Music", false, |v| v)
+                .checked(checked)
+                .direction(direction)
+                .resolve(&theme)
+                .unwrap();
+            let root = view.tree();
+            let binding = |action| view.bindings().get(action).unwrap();
+            let primary = binding(root.action.unwrap());
+            let drag = binding(root.drag_action.unwrap());
+            assert_eq!(
+                primary.dispatch(&Input::Confirm),
+                Response::Message(!checked)
+            );
+            let horizontal = if checked { -sign } else { sign };
+            let gesture = |phase, dx, dy| {
+                drag.dispatch(&Input::Drag(DragEvent {
+                    phase,
+                    start: [20, 10],
+                    position: [20 + dx * horizontal, 10 + dy],
+                    size: [60, 20],
+                    thumb_value: None,
+                }))
+            };
+            let mut session = Session::default();
+            for phase in [DragPhase::Start, DragPhase::Move, DragPhase::Cancel] {
+                assert_eq!(session.apply(gesture(phase, 20, 0)), None);
+                assert_eq!(session.locals().is_empty(), phase != DragPhase::Move);
+            }
+            for (dx, dy) in [(0, 0), (-10, 1), (3, 0), (8, 10), (8, -8)] {
+                assert_eq!(session.apply(gesture(DragPhase::End, dx, dy)), None);
+            }
+            assert_eq!(
+                session.apply(gesture(DragPhase::End, 10, -2)),
+                Some(!checked)
+            );
+            assert!(session.locals().is_empty());
+        }
+    }
+
+    let row = row([
+        switch("Click only", false, |v| v),
+        ui.switch("Off", false, |v| v).enabled(false),
+        ui.checkbox("Checkbox", false, |v| v),
+        ui.toggle_button("Button", false, |v| v),
+        switch::drag(design::Switch::new("Custom", true, |v| v), |label| label),
+    ])
+    .resolve(&theme)
+    .unwrap();
+    assert!(
+        row.tree().children[..4]
+            .iter()
+            .all(|item| item.drag_action.is_none())
+    );
+    assert!(row.tree().children[4].drag_action.is_some());
+}
+
+#[test]
+fn same_values_and_actions_across_presets_and_surface_fallbacks() {
+    use forma::theme::{liquid_glass, material};
+    fn controls(ui: Ui<impl Design>) -> View<'static, u8> {
+        column([
+            ui.switch("Music", true, u8::from),
+            ui.picker([(1, "Low"), (2, "High")], 2, |key| key)
+                .key("quality"),
+        ])
+    }
+    let glass = liquid_glass::system().unwrap();
+    let material = material::light();
+    let standard = design::standard(Theme::dark());
+    for (controls, theme, caps, layout, drag) in [
+        (
+            controls(standard.ui()),
+            standard.theme(),
+            Capabilities::SCREEN,
+            forma::model::Layout::Column,
+            false,
+        ),
+        (
+            controls(material.ui()),
+            material.theme(),
+            Capabilities::SCREEN,
+            forma::model::Layout::Row,
+            true,
+        ),
+        (
+            controls(glass.ui()),
+            glass.theme(),
+            Capabilities::WORLD_PANEL,
+            forma::model::Layout::Column,
+            false,
+        ),
+        (
+            controls(glass.ui()),
+            glass.theme(),
+            Capabilities::NATIVE_DIALOG,
+            forma::model::Layout::Column,
+            false,
+        ),
+    ] {
+        let view = controls
+            .resolve_for(theme, &Viewports::new(), caps)
+            .unwrap();
+        let switch = &view.tree().children[0];
+        assert_eq!(switch.drag_action.is_some(), drag);
+        let picker = &view.tree().children[1];
+        assert_eq!(picker.role, Role::RadioGroup);
+        assert_eq!(picker.style.layout, layout);
+        assert!(picker.children[1].state.checked);
+        for (item, value) in [
+            (switch, 0),
+            (&picker.children[0], 1),
+            (&picker.children[1], 2),
+        ] {
+            let binding = view.bindings().get(item.action.unwrap()).unwrap();
+            assert_eq!(binding.dispatch(&Input::Confirm), Response::Message(value));
+        }
+    }
+
+    let mut atlas = Atlas::default();
+    liquid_glass::register(&mut atlas).unwrap();
+    liquid_glass::register(&mut atlas).unwrap();
+    let view = controls(glass.ui()).resolve(glass.theme()).unwrap();
+    let picker = &view.tree().children[1];
+    assert_eq!(picker.role, Role::Select);
+    assert_eq!(picker.children.len(), 1);
+    let mut session = Session::default();
+    let old = session.sample_requests();
+    let trigger = view.bindings().get(picker.action.unwrap()).unwrap();
+    assert_eq!(session.apply(trigger.dispatch(&Input::Confirm)), None);
+    assert!(!session.locals().is_empty());
+    // A frame from before the open request cannot dismiss it. The next
+    // published frame with an inline picker must forget the old menu.
+    let inline = controls(standard.ui()).resolve(&Theme::light()).unwrap();
+    let frame = CanvasFrame::compile(&Engine::new(&support::fonts()), &mut atlas, inline).unwrap();
+    assert!(session.publish_screen(old, &frame, None));
+    assert!(!session.locals().is_empty());
+    assert!(session.publish_screen(session.sample_requests(), &frame, None));
+    assert!(session.locals().is_empty());
+}

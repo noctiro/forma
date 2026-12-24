@@ -17,25 +17,22 @@ fn update(muted: &mut bool, msg: Msg) {
     };
 }
 
-fn view(muted: &bool) -> View<'_, Msg> {
+fn view(ui: Ui<impl Design>, muted: &bool) -> View<'_, Msg> {
     let controls = column([
         text("Audio").title(),
-        switch("Mute music", *muted, Msg::SetMuted).height(32),
-        button("Reset")
-            .height(38)
-            .enabled(*muted)
-            .on_press(Msg::Reset),
+        ui.switch("Mute music", *muted, Msg::SetMuted).height(32),
+        ui.button("Reset", Msg::Reset).height(38).enabled(*muted),
     ])
     .gap(16);
 
-    stack([card(controls).padding(20).width(320)])
+    stack([ui.card(controls).padding(20).width(320)])
         .align(Align::Center)
         .justify(Align::Center)
 }
 
 /// Start with music unmuted and show one settings panel.
 pub fn program() -> Program<bool, Msg> {
-    Program::new(|| false, update)
-        .theme(Theme::dark())
-        .screen("audio", view)
+    Program::new(|| false, update).design(design::standard(Theme::dark()), |app, ui| {
+        app.screen("audio", move |s| view(ui, s))
+    })
 }

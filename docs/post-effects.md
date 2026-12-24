@@ -68,4 +68,4 @@ Build output lists Minecraft draws, output pixels at 1920 × 1080 and temporary 
 
 The workbench sends resources once and includes only active IDs in snapshots. Static scenes redraw on changes. Dynamic scenes stop when hidden or paused. **Step** advances the local scene by 50 ms. WebGL errors leave the HUD and CSS backdrop available with a diagnostic.
 
-See [Post effects](../examples/post-effects/README.md) for an editable stack and [Liquid Glass](../examples/liquid-glass/README.md) for shared pane geometry in a Pumpkin plugin.
+See [Post effects](../examples/post-effects/README.md) for an editable stack and [Liquid Glass](../examples/design/README.md#liquid-glass) for a scoped background effect in a Pumpkin plugin.

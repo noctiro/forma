@@ -1473,6 +1473,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "forma-design"
+version = "1.0.0"
+dependencies = [
+ "forma",
+ "forma-pumpkin",
+ "forma-tools",
+ "pumpkin-api-macros",
+ "pumpkin-core",
+ "pumpkin-util",
+ "serde_json",
+ "tokio",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "forma-discovery"
 version = "1.0.0"
 dependencies = [
@@ -1542,42 +1557,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "forma-liquid-glass"
-version = "1.0.0"
-dependencies = [
- "forma",
- "forma-pumpkin",
- "forma-tools",
- "pumpkin-api-macros",
- "pumpkin-core",
- "pumpkin-util",
- "serde_json",
- "tokio",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "forma-localization"
 version = "1.0.0"
 dependencies = [
  "forma",
  "forma-tools",
  "serde_json",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "forma-material"
-version = "1.0.0"
-dependencies = [
- "forma",
- "forma-pumpkin",
- "forma-tools",
- "pumpkin-api-macros",
- "pumpkin-core",
- "pumpkin-util",
- "serde_json",
- "tokio",
  "wasm-bindgen",
 ]
 
@@ -1755,16 +1740,6 @@ dependencies = [
  "forma-motion",
  "glam",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "forma-themes"
-version = "1.0.0"
-dependencies = [
- "forma",
- "forma-tools",
- "serde_json",
- "wasm-bindgen",
 ]
 
 [[package]]

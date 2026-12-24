@@ -127,11 +127,12 @@ impl ButtonStyle {
         style.layout = Layout::Stack;
         style.align = Align::Center;
         style.justify = Align::Center;
-        style.appearance.corners =
-            Corners::uniform(self.radius.unwrap_or(theme.decoration.radii[1]));
+        style.appearance.corners = Corners::uniform(
+            self.radius
+                .unwrap_or_else(|| theme.decoration.control_radius()),
+        );
         style.padding = self.padding.unwrap_or(theme.metrics.control_padding);
-        style.constraints.min_height =
-            theme.metrics.heights[self.size.unwrap_or_default() as usize];
+        style.constraints.min_height = theme.metrics.height(self.size.unwrap_or_default());
         style.typography = theme.typography(forma_model::TextStyle::Label);
         (style, fg)
     }
@@ -223,6 +224,9 @@ pub struct SwitchStyle {
     pub track_size: Option<[u16; 2]>,
     /// Thumb width and height within the inset track.
     pub thumb_size: Option<[u16; 2]>,
+    /// Extra room around the thumb for artwork extending beyond the track.
+    /// Also enlarges the indicator's layout box, leaving thumb travel unchanged.
+    pub thumb_outset: u16,
     /// Space reserved on each side of the thumb.
     pub inset: Option<u16>,
     /// Track corner radius.
@@ -231,7 +235,7 @@ pub struct SwitchStyle {
     pub thumb_radius: Option<u16>,
 }
 impl SwitchStyle {
-    /// Set the track width and height of a [`switch`](crate::switch) in logical pixels.
+    /// Set the track width and height of a [`switch`](fn@crate::switch) in logical pixels.
     ///
     /// The default track measures 30 × 16. The switch raises the height to at
     /// least 5 and the width to at least the resulting height. The thumb traverses
@@ -287,6 +291,10 @@ pub struct SliderStyle {
     pub thumb_size: Option<[u16; 2]>,
     /// Thumb corner radius.
     pub thumb_radius: Option<u16>,
+    /// Split the track around the thumb, leaving this much space on either side.
+    pub thumb_gap: u16,
+    /// Diameter of a dot marking the far end of a split track.
+    pub stop_size: u16,
     /// Radius of the track and progress fill.
     pub track_radius: Option<u16>,
     /// Height of the pointer target, including the thumb.
@@ -297,6 +305,10 @@ pub struct SliderStyle {
 /// Linear progress.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProgressBarStyle {
+    /// Leave this much space between the completed and remaining sections.
+    pub gap: u16,
+    /// Diameter of the dot at the end of the remaining section.
+    pub stop_size: u16,
     /// Track.
     pub track: PartStyle,
     /// Progress.
@@ -446,11 +458,26 @@ pub struct ChoiceItemStyle {
     pub radius: Option<u16>,
 }
 
+/// How a choice strip indicates the active value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StripShape {
+    /// One moving surface covers the selected item.
+    #[default]
+    Cover,
+    /// Draw a line of this height along the bottom of the selected item.
+    Underline(u16),
+    /// Each item paints its own surface. Use this radius for adjoining
+    /// corners, preserving the full radius on selected items and outer ends.
+    Connected(u16),
+}
+
 macro_rules! strip_styles {
     ($($name:ident),*) => {$(
         #[doc = concat!("Independent track, indicator and item paint for ", stringify!($name), ".")]
         #[derive(Clone, Debug, Default, PartialEq, Eq)]
         pub struct $name {
+            /// Placement of selection feedback.
+            pub shape: StripShape,
             /// Passive strip background.
             pub track: PaintPatch,
             /// Passive selection surface behind the active item.
@@ -468,9 +495,54 @@ macro_rules! strip_styles {
 }
 strip_styles!(TabsStyle, SegmentedControlStyle);
 
+/// Optional leading indicator and its diameter in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RadioMark {
+    /// Outline with an accent dot inside the selected option.
+    Ring(u16),
+    /// Fill the selected circle and use a contrasting dot.
+    Filled(u16),
+}
+
+/// Placement of a stepper’s controls around its numerical value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepperStyle {
+    /// Place the value between the two buttons.
+    #[default]
+    Separate,
+    /// Show the value first, then two adjoining buttons.
+    Joined,
+}
+
+/// Single selection presented as a list of rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChoiceListStyle {
+    /// Row padding, outer corners and selection feedback.
+    pub item: ChoiceItemStyle,
+    /// Separation between rows.
+    pub gap: Option<u16>,
+    /// Flatten the adjoining corners of unselected rows to this radius.
+    pub inner_radius: Option<u16>,
+    /// Show a trailing checkmark on the selected row.
+    pub checkmark: bool,
+}
+
+/// A disclosure keeps its button semantics even with a custom header.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccordionStyle {
+    /// Show the disclosure direction next to the header.
+    pub chevron: bool,
+    /// Separation between the header and expanded content.
+    pub gap: u16,
+    /// Optional header corner override.
+    pub radius: Option<u16>,
+}
+
 /// Vertical single-selection list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RadioGroupStyle {
+    /// Show a leading radio ring of this diameter in place of the default row fill.
+    pub mark: Option<RadioMark>,
     /// Paint and geometry for each choice.
     pub item: ChoiceItemStyle,
     /// Space between choices.

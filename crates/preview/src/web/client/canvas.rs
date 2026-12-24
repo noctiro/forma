@@ -430,6 +430,7 @@ fn navigate(ui: Ui, index: Option<usize>, event: &KeyboardEvent) {
         return;
     }
     let key = match event.key().as_str() {
+        "Escape" if !ui.picking.get_untracked() => Shortcut::Escape,
         "Home" => Shortcut::Home,
         "End" => Shortcut::End,
         "PageUp" => Shortcut::PageUp,
@@ -447,10 +448,16 @@ fn navigate(ui: Ui, index: Option<usize>, event: &KeyboardEvent) {
     };
     let s = ui.snapshot.get_untracked();
     let handled = match index {
-        None => s
-            .frame
-            .as_ref()
-            .is_some_and(|frame| !frame.scroll_regions.is_empty()),
+        None => s.frame.as_ref().is_some_and(|frame| {
+            if key == Shortcut::Escape {
+                frame
+                    .semantics
+                    .iter()
+                    .any(|node| node.target.as_ref().is_some_and(|t| t.keys.contains(&key)))
+            } else {
+                !frame.scroll_regions.is_empty()
+            }
+        }),
         Some(index) => s
             .node(index)
             .and_then(|node| node.target.as_ref())
@@ -659,6 +666,7 @@ fn Action(ui: Ui, position: usize, index: usize, name: Arc<str>, slider: bool) -
                 aria-pressed=move || info.with(|b| b.state.pressed)
                 aria-checked=move || info.with(|b| b.state.checked)
                 aria-current=move || info.with(|b| b.state.current)
+                aria-expanded=move || info.with(|b| b.state.expanded)
                 {..common}>{tiles}</button>
         }
         .into_any()

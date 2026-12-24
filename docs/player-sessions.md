@@ -57,7 +57,7 @@ Each mount keeps its own session. Changing the shared model updates its subscrib
 
 ## Player appearance
 
-Register presets and a pure `theme_for_viewer` selector on the program used for both packaging and mounting. The [themes example](../examples/themes/src/lib.rs) uses `PlayerId` for a setting that survives reconnects while the model is alive. Store it in plugin data to keep it across server restarts. A shared declaration requires matching theme preferences as well as equivalent sessions and model snapshots.
+Register presets and a pure `theme_for_viewer` selector on the program used for both packaging and mounting. The [Design model](../examples/design/src/model.rs) keys design choices and control values by `PlayerId`. Its [Pumpkin plugin](../examples/design/src/plugin.rs) drops the session on disconnect. Persist the settings in plugin data to keep them across reconnects or server restarts. A shared declaration requires matching theme preferences as well as equivalent sessions and model snapshots.
 
 Every panel follows its observer’s language, theme and accessibility preferences. Hover, press and tooltip changes stay private. Include fonts and images for every registered preset in the resource pack.
 

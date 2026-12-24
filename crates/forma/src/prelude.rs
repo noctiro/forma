@@ -27,11 +27,13 @@
 //! ```
 //!
 //! Use [`crate::drawing`] for owned nodes and rendering primitives.
+pub use crate::design::{self, Design, DesignSystem, ProgramDesign, Standard, Ui, Views};
 pub use crate::theme::{
-    ButtonStyle, ButtonVariant, CheckboxStyle, ChoiceItemStyle, ControlSize, LabelStyle,
-    MenuItemStyle, MenuStyle, ModalStyle, PaintPatch, PartStyle, ProgressBarStyle,
-    ProgressRingStyle, RadioGroupStyle, Scrim, ScrollBarStyle, SegmentedControlStyle, SliderStyle,
-    SwitchStyle, TabsStyle, TextStyle, ThemeId, ThemePreferences,
+    AccordionStyle, ButtonStyle, ButtonVariant, CheckboxStyle, ChoiceItemStyle, ChoiceListStyle,
+    ControlSize, LabelStyle, MenuItemStyle, MenuStyle, ModalStyle, PaintPatch, PartStyle,
+    ProgressBarStyle, ProgressRingStyle, RadioGroupStyle, RadioMark, Scrim, ScrollBarStyle,
+    SegmentedControlStyle, SliderStyle, StepperStyle, StripShape, SwitchStyle, TabsStyle,
+    TextStyle, ThemeId, ThemePreferences,
 };
 pub use forma_model::{
     Accessibility, Activation, Affine2, Align, Animation, AnimationCommand, AnimationId,
@@ -58,11 +60,12 @@ pub use forma_runtime::{
 };
 pub use forma_widgets::{
     ChoiceRole, ToggleRole, accordion, alert, avatar, badge, button, canvas, card, checkbox,
-    choice_group, column, context_menu, divider, flow, grid, icon_button, image, item_grid,
-    item_slot, list, loading, menu, menu_item, modal, panel, popover, progress_bar, progress_ring,
-    radio_group, row, scroll_bar, scroll_indicator, scroll_view, segmented_control, select, slider,
-    slider_with, slot, spacer, split_pane, stack, stack_count, static_layer, stepper, switch,
-    table, tabs, text, toast, toggle_button, toggleable, tooltip, tree, virtual_list,
+    choice_group, choice_list, column, context_menu, dialog, divider, flow, grid, icon_button,
+    image, item_grid, item_slot, list, loading, menu, menu_item, modal, panel, picker, popover,
+    progress_bar, progress_ring, radio_group, row, scroll_bar, scroll_indicator, scroll_view,
+    segmented_control, select, slider, slider_with, slot, spacer, split_pane, stack, stack_count,
+    static_layer, stepper, switch, table, tabs, text, toast, toggle_button, toggleable, tooltip,
+    tree, virtual_list,
 };
 
 pub use forma_i18n::{Catalog, LayoutDirection, LocalePreference, Localizer, catalog};

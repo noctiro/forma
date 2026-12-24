@@ -4,10 +4,11 @@ Pass each control its current value and decide how to handle the next one in `up
 
 | Control | What you pass in | What it sends |
 | --- | --- | --- |
-| `button`, `icon_button` | `.on_press(Msg::Save)` | A copy of the message on each activation |
+| `ui.button`, `ui.icon_button` | A message such as `Msg::Save` | A copy of the message on each activation |
 | `switch`, `checkbox`, `toggle_button` | Current `bool` and a message constructor | The next `bool` |
 | `slider`, `stepper` | Inclusive range, current `u32` and a message constructor | A value within the range |
-| `tabs`, `radio_group`, `segmented_control` | Keyed labels, selected key and a message constructor | The chosen key |
+| `picker` | Keyed text labels, selected key and a message constructor | The chosen key in any presentation |
+| `tabs`, `radio_group`, `segmented_control`, `choice_list` | Keyed labels, selected key and a message constructor | The chosen key |
 | `accordion` | Header, expanded flag, body and a message constructor | The next expanded flag |
 
 A slider defaults to 128 logical pixels. Set `.width(180)`, `.width(Size::Percent(75))` or `.width(Size::Fr(1))` to resize the track and its hit region together. An optional `SliderStyle::thumb` travels inside the content box. Grabbing its edge preserves the distance to its center as the model updates. A track with no remaining travel ignores pointer adjustments. A fixed world panel accepts clicks. A screen also accepts drags and directional keys. Use a stepper in a native dialog.
@@ -97,11 +98,73 @@ assert!(matches!(action.map(|b| b.dispatch(&Input::Confirm)),
 - Give siblings unique, nonempty keys. Different channels can each have a child named `mute`. An empty key or a duplicated active path fails resolution.
 - Unkeyed children use positions such as `@0`. Use them when order is fixed. Explicit key segments escape `%`, `/` and `@` automatically.
 
+## Let a design choose the interaction
+
+The free functions in the examples above use the standard controls. To follow the player’s selected design, pass a copyable [`Ui`](crate::design::Ui) to each page. The application owns the value and receives one typed message when a change is accepted. A design can rearrange borrowed content, change the gesture, or present the same choices in another layout.
+
+```rust
+use forma::{prelude::*, design::{material, liquid_glass}};
+
+#[derive(Clone)]
+enum Msg { Music(bool), Quality(u8) }
+
+fn settings(ui: Ui<impl Design>, music: bool, quality: u8) -> View<'static, Msg> {
+    ui.card(column([
+        ui.switch("Music", music, Msg::Music).key("music"),
+        ui.picker([(0, "Low"), (1, "Medium"), (2, "High")], quality, Msg::Quality)
+            .key("quality"),
+    ]).gap(8))
+}
+
+let system = material::dark();
+let page = settings(system.ui(), true, 1).resolve(system.theme())?;
+let glass = liquid_glass::system()?;
+let page = settings(glass.ui(), true, 1).resolve(glass.theme())?;
+# Ok::<(), EngineError>(())
+```
+
+| System | Switch | Picker |
+| --- | --- | --- |
+| `design::standard(Theme::dark())` or `Theme::light()` | Click | Inline radio group |
+| `material::light()` or `material::dark()` | Click and drag | Connected button group |
+| `liquid_glass::system()` or `liquid_glass::solid()` | Click and drag | Anchored menu |
+
+All switches accept primary activation and keyboard confirmation. A captured switch follows the pointer. Release after a horizontal drag of four logical pixels toward the opposite value to commit. Adjust the threshold using `.customize::<switch::DragThreshold>(|t| t.0 = 8)`. Cancel restores the controlled value. Hosts without capture keep primary activation.
+
+Use unique, stable keys and plain, rich or localized labels. The menu shows the active label or a dash for a missing key. Empty menus disable the trigger. Click outside or press Left (Right in right-to-left layouts) to dismiss. Escape also works in the web preview. Native dialogs and world panels use inline choices when the host lacks keyboard navigation.
+
+The same keyed choices can use a moving surface, an underline or a connected group through `StripShape`. Connected groups paint each choice using `ChoiceItemStyle::body` and `ChoiceItemStyle::selected`. The selected item keeps its full corner radius. The remaining items share smaller inner corners. `RadioGroupStyle::mark` adds a leading ring or filled circle to vertical choices.
+
+Use `StepperStyle::Joined` to place both buttons after the value. For a slider with a thumb, `SliderStyle::thumb_gap` leaves space on each side of the handle without changing its input range. A nonzero `stop_size` marks the upper limit. A progress bar can use the same end marker and a gap between its two sections.
+
+### Extend a system
+
+Override individual methods on [`Design`](crate::design::Design). Pass the incoming UI through to the base or to a composed implementation. This lets a replacement button appear inside inherited menus, steppers and disclosures.
+
+```rust
+use forma::{prelude::*, design::{liquid_glass, LiquidGlass, Switch}};
+
+struct Studio;
+impl Design for Studio {
+    type Base = LiquidGlass;
+    fn switch<'a, M: 'static>(_: Ui<impl Design>, control: Switch<'a, M>) -> View<'a, M> {
+        switch::click(control, switch::indicator)
+    }
+}
+let studio = liquid_glass::system()?.derive::<Studio>()
+    .theme_with(|t| t.edit_style::<SwitchStyle>(|style| style.track_size = Some([68, 30])));
+let view = studio.ui().switch("Music", true, |on| on).resolve(studio.theme())?;
+assert!(view.tree().drag_action.is_none());
+# Ok::<(), EngineError>(())
+```
+
+For a multi-stage interaction call `ctx.local::<Draft>()` from `View::compose`. Bind `draft.set(value)`, `draft.clear()` or `draft.commit(message)` with `ui.button_with` and [`Binding::new`](crate::model::Binding::new). Each stable owner has one slot per Rust type, scoped to its mount and design. Use a distinct type for each independent draft. Publishing a frame without the owner or with a disabled owner retires the draft. Use `ctx.sample_local(&draft, || example)` for each resource-bearing alternative from the initial state. The pack builder never runs an input handler. Use `ctx.compose(view)` to replace the current control without adding a child key.
+
 ## Compose custom controls
 
 Use `.customize::<SwitchStyle>(...)` or another widget style to change the built-in artwork. Use a behavior adapter when the control needs its own drawing or layout. Give the adapter a root view with a semantic label. The adapter owns primary activation and leaves the root’s geometry and child controls intact.
 
-- `toggleable` takes a `ToggleRole` and a boolean. Its root keeps its key and reads the effective value through `ctx.control.checked`.
+- `toggleable` takes a `ToggleRole` and a boolean. Its root keeps its key and reads the effective value through `ctx.control.checked`. Use `switch::drag` to add horizontal tracking to a custom switch body.
 - `choice_group` takes a `ChoiceRole`, keyed views and the current key. Each key identifies the corresponding view root across reorders. The root reads `ctx.control.selected`. The group handles keyboard focus when the host supports it. Add your own spacing and selection artwork.
 - `slider_with` keeps its root key and also owns drag input and the horizontal adjustment shortcuts.
 
@@ -144,6 +207,7 @@ The role identifies what the user can do. The model supplies persistent values, 
 | `toggle_button` | `Toggle` | `checked` |
 | `toggleable` | `Toggle`, `Switch` or `Checkbox` | `checked` |
 | `tabs`, `menu_item` | `Tab`, `MenuItem` | `selected` |
+| `picker` | `RadioGroup` or `Select` | Inline and segmented choices use `checked`. The menu trigger exposes `expanded` and the active menu item uses `selected`. |
 | `segmented_control`, `radio_group` | `Radio` in a `RadioGroup` | `checked` identifies the current value. The built-in choices also set `selected` for styling. |
 | `choice_group` | `Tab`, `Radio` or `MenuItem` | `selected` for each role and `checked` for radio and segment choices |
 | `slider`, `slider_with` | `Slider` | `range` carries `min`, `max` and `value`. |
@@ -214,7 +278,7 @@ assert!(tabs.tree().children[1].state.selected);
 # Ok::<(), EngineError>(())
 ```
 
-Use `tabs` to change the visible page of a panel, `segmented_control` for a compact mode selector and `radio_group` for a vertical list. These controls mark a choice. Your view still chooses the content that follows it.
+Use `tabs` to change the visible page of a panel, `segmented_control` for a compact mode selector and `radio_group` for labeled radio buttons. For a persistent list of selectable rows, use `ui.choice_list`. Each row has a radio binding. The design chooses how to mark the active row through `ChoiceListStyle`. Wrap the list in `ui.scroll_view` to constrain its height.
 
 ```rust
 use forma::prelude::*;
@@ -241,3 +305,23 @@ assert_eq!(tree.tree().children.len(), 2);
 Each width needs fresh labels because resolution consumes each `View`. Both pickers read `mode`. Save the `bool` from `Msg::Details` to keep the disclosure open. For multiple branches, store the expanded IDs in a set.
 
 A collapsed accordion omits its body. Supply a `Program::sample` with each distinct hint visible so the pack includes both labels.
+
+## Present a message
+
+Use `ui.alert(text("Storage full")).tone(Tone::Warning)` for feedback that needs no action. For a decision, pass a title, a message and action views to `ui.dialog`. The design arranges the actions and styles the panel. The application chooses which messages close it.
+
+```rust
+use forma::prelude::*;
+
+#[derive(Clone)]
+enum Msg { Cancel, Apply }
+
+fn confirmation(ui: Ui<impl Design>) -> View<'static, Msg> {
+    ui.dialog("Apply settings?", "This affects all players.", [
+        ui.button("Cancel", Msg::Cancel),
+        ui.button("Apply", Msg::Apply).primary().autofocus(),
+    ]).on_page_shortcut(Shortcut::Escape, Msg::Cancel)
+}
+```
+
+Include the dialog in your stack while it is open. Use `ui.modal` directly when the content needs its own layout, such as a form.

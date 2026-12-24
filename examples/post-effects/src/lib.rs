@@ -33,21 +33,21 @@ fn update(s: &mut State, msg: Msg) {
     }
 }
 
-fn view(s: &State) -> View<'_, Msg> {
+fn view(ui: Ui<impl Design>, s: &State) -> View<'_, Msg> {
     let label = |title: &'static str| text(title).foreground(0x9de8d4);
     let panel = column([
         label("COMPOSITION"),
         text("Scene effects").title(),
         text("Try the Depth test backdrop.").foreground(Color::Muted),
-        switch("Frosted panel", s.frost, Msg::Frost).height(36),
-        switch("Depth of field", s.focus, Msg::Focus).height(36),
-        switch("Motion trails", s.trail, Msg::Trail).height(36),
+        ui.switch("Frosted panel", s.frost, Msg::Frost).height(36),
+        ui.switch("Depth of field", s.focus, Msg::Focus).height(36),
+        ui.switch("Motion trails", s.trail, Msg::Trail).height(36),
         label(if s.reverse {
             "Trails   /   Focus   /   Frost"
         } else {
             "Frost   /   Focus   /   Trails"
         }),
-        button("Reverse order").height(40).on_press(Msg::Reverse),
+        ui.button("Reverse order", Msg::Reverse).height(40),
     ])
     .gap(14)
     .padding(24)
@@ -71,18 +71,20 @@ pub fn workbench() -> Result<Workbench, EngineError> {
         reverse: false,
     };
     let app = Program::new(move || initial, update)
-        .screen(
-            ScreenSpec::<State>::new("studio")
-                .post_effect_if(FROST, |s, _| s.frost)
-                .post_effect_if(FOCUS, |s, _| s.focus)
-                .post_effect_if(TRAIL, |s, ctx| s.trail && !ctx.accessibility.reduced_motion)
-                .order_post_effects(|s, _, items| {
-                    if s.reverse {
-                        items.reverse()
-                    }
-                }),
-            view,
-        )
+        .design(design::standard(Theme::dark()), |app, ui| {
+            app.screen(
+                ScreenSpec::<State>::new("studio")
+                    .post_effect_if(FROST, |s, _| s.frost)
+                    .post_effect_if(FOCUS, |s, _| s.focus)
+                    .post_effect_if(TRAIL, |s, ctx| s.trail && !ctx.accessibility.reduced_motion)
+                    .order_post_effects(|s, _, items| {
+                        if s.reverse {
+                            items.reverse()
+                        }
+                    }),
+                move |s| view(ui, s),
+            )
+        })
         .sample(State {
             reverse: true,
             trail: true,

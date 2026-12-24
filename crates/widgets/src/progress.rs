@@ -1,6 +1,7 @@
 //! Progress geometry uses ordinary layout and vector drawing.
 use forma_model::{
-    Binding, Color, Context, Layout, Node, Progress, Role, Size, ValueShape, ValueTarget, View,
+    Align, Binding, Color, Context, Corners, Insets, Layout, Node, Progress, Role, Size,
+    ValueShape, ValueTarget, View,
 };
 
 fn value_transition<M>(ctx: &Context<'_>, node: Node<Binding<M>>) -> Node<Binding<M>> {
@@ -26,6 +27,46 @@ fn height(ctx: &Context<'_>, default: u16) -> u16 {
         Size::Px(h) => h,
         _ => default,
     }
+}
+
+// Reserve the gap inside the flexible section. The handle still travels the
+// full input range, even when the remaining section shrinks below the gap.
+fn section<A>(
+    ctx: &Context<'_>,
+    node: Node<A>,
+    width: Size,
+    h: u16,
+    gap: u16,
+    leading: bool,
+) -> Node<A> {
+    let padding = if leading == ctx.i18n.direction().is_rtl() {
+        Insets::new(0, 0, 0, gap)
+    } else {
+        Insets::new(0, gap, 0, 0)
+    };
+    let name = if leading { "before" } else { "after" };
+    Node::stack(ctx.id.part(name).to_string())
+        .size(width, h)
+        .padding(padding)
+        .child(node.size(Size::Percent(100), Size::Percent(100)))
+}
+
+fn with_stop<A>(ctx: &Context<'_>, track: Node<A>, h: u16, size: u16, color: Color) -> Node<A> {
+    if size == 0 {
+        return track;
+    }
+    let size = size.min(h);
+    track
+        .layout(Layout::Stack)
+        .align(Align::End)
+        .justify(Align::Center)
+        .padding_xy((h - size) / 2, 0)
+        .child(
+            Node::new(ctx.id.part("stop").to_string())
+                .size(size, size)
+                .rounded(size / 2)
+                .bg_rgb(ctx.theme.color(color)),
+        )
 }
 
 pub(super) fn slider_track<M>(ctx: &Context<'_>, progress: Progress) -> Node<Binding<M>> {
@@ -74,8 +115,51 @@ pub(super) fn slider_track<M>(ctx: &Context<'_>, progress: Progress) -> Node<Bin
         .node()
         .layout(Layout::Stack)
         .justify(forma_model::Align::Center)
-        .size(128, target)
-        .child(track.apply(ctx, surface).child(fill));
+        .size(128, target);
+    let surface = track.apply(ctx, surface);
+    let split = style.thumb.is_some() && (style.thumb_gap > 0 || style.stop_size > 0);
+    let (before, after) = if split {
+        let inner = radius.min(style.thumb_gap / 2);
+        let left = Corners::new(radius, inner, inner, radius);
+        let right = Corners::new(inner, radius, radius, inner);
+        let (start, end) = if ctx.i18n.direction().is_rtl() {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let stop = if enabled {
+            Color::Text
+        } else {
+            Color::OnDisabled
+        };
+        let surface = with_stop(ctx, surface.corners(end), h, style.stop_size, stop);
+        (
+            section(
+                ctx,
+                fill.corners(start),
+                Size::Fr(amount),
+                h,
+                style.thumb_gap,
+                true,
+            ),
+            section(
+                ctx,
+                surface,
+                Size::Fr(10000 - amount),
+                h,
+                style.thumb_gap,
+                false,
+            ),
+        )
+    } else {
+        base = base.child(surface.child(fill));
+        if style.thumb.is_none() {
+            return base;
+        }
+        let spacer =
+            |name, weight| Node::new(ctx.id.part(name).to_string()).size(Size::Fr(weight), 0);
+        (spacer("before", amount), spacer("after", 10000 - amount))
+    };
     if let Some(part) = &style.thumb {
         let mut thumb = Node::new(ctx.id.part("thumb").to_string())
             .size(tw, th.min(target))
@@ -93,17 +177,11 @@ pub(super) fn slider_track<M>(ctx: &Context<'_>, progress: Progress) -> Node<Bin
             key: thumb.key.clone(),
             width: tw,
         }));
-        let spacer =
-            |name, weight| Node::new(ctx.id.part(name).to_string()).size(Size::Fr(weight), 0);
         base = base.child(
             Node::row(ctx.id.part("handle").to_string())
                 .align(forma_model::Align::Center)
                 .size(Size::Percent(100), Size::Percent(100))
-                .children([
-                    spacer("before", amount),
-                    thumb,
-                    spacer("after", 10000 - amount),
-                ]),
+                .children([before, thumb, after]),
         );
     }
     base
@@ -118,10 +196,30 @@ pub fn progress_bar<'a, M: 'static>(value: Progress) -> View<'a, M> {
             Size::Px(w) => w,
             _ => 80,
         };
-        let base = track_node(ctx, Role::Progress, w, h);
+
         let layer =
             Node::new(ctx.id.part("fill").to_string()).size(Size::Percent(100), Size::Percent(100));
         let color = ctx.theme.color(Color::Accent);
+        if style.gap > 0 || style.stop_size > 0 {
+            let fill = style.fill.apply(
+                ctx,
+                layer.rounded(h / 2).bg_rgb(color).relative_width(value),
+            );
+            let track = style.track.apply(
+                ctx,
+                Node::stack(ctx.id.part("track").to_string())
+                    .rounded(h / 2)
+                    .bg_rgb(ctx.theme.color(Color::Control)),
+            );
+            let track = with_stop(ctx, track, h, style.stop_size, Color::Accent);
+            return Ok(ctx
+                .node()
+                .role(Role::Progress)
+                .layout(Layout::Row)
+                .size(w, h)
+                .child(value_transition(ctx, fill))
+                .child(section(ctx, track, Size::Fr(1), h, style.gap, false)));
+        }
         let fill = if style.fill == Default::default() {
             layer.value_target(
                 ValueTarget::Content {
@@ -139,6 +237,7 @@ pub fn progress_bar<'a, M: 'static>(value: Progress) -> View<'a, M> {
                 layer.rounded(h / 2).bg_rgb(color).relative_width(value),
             )
         };
+        let base = track_node(ctx, Role::Progress, w, h);
         Ok(style
             .track
             .apply(ctx, base)

@@ -95,6 +95,10 @@ pub struct Node<A = ActionId> {
     pub role: Role,
     /// Origin of the effective theme, for layout diagnostics.
     pub theme_source: crate::ThemeSource,
+    #[doc(hidden)]
+    pub locals: Option<Arc<crate::LocalDeclaration>>,
+    #[doc(hidden)]
+    pub design: crate::DesignIndex,
     /// Optional state paint for this part.
     pub skin: Option<Arc<crate::Skin>>,
     /// Selection, availability and other control state.
@@ -165,6 +169,8 @@ impl<A> Node<A> {
             key: key.into(),
             role: Role::Generic,
             theme_source: crate::ThemeSource::Drawing,
+            locals: None,
+            design: Default::default(),
             skin: None,
             state: Control::default(),
             style: Style::default(),

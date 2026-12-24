@@ -2,6 +2,8 @@
 
 A tooltip explains a control. A menu offers actions. A modal blocks the rest of the page until dismissed. A toast reports a result without blocking input.
 
+For a short list of choices, [`picker`](crate::guide::components#let-a-design-choose-the-interaction) can manage a menu in the current screen session. The workbench samples the open menu when building the pack. Use `select` when you need to store the open state, position a custom trigger or include arbitrary controls.
+
 ## Open and close a dropdown
 
 `select` shows the popup when it receives `Some(menu(...))`. Picking a value updates the caption and closes the menu.

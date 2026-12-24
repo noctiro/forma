@@ -4,4 +4,4 @@ Run `cargo run -p forma-post-effects -- preview` and open [the workbench](http:/
 
 [Screen selection](src/lib.rs) runs per viewer. [Resource declarations](src/resources.rs) compile once for Minecraft and WebGL2. The [post effects guide](../../docs/post-effects.md) explains how to add passes and bindings.
 
-Run `cargo xtask dist post-effects` to build the offline preview and resource pack. For a complete Pumpkin plugin, see [Liquid Glass](../liquid-glass/README.md).
+Run `cargo xtask dist post-effects` to build the offline preview and resource pack. For a complete Pumpkin plugin, see [Liquid Glass](../design/README.md#liquid-glass).

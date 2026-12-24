@@ -310,8 +310,6 @@ impl<M: 'static> WorldMount<M> {
             now,
             &contexts,
             |needed, mut plan, panels, history| {
-                let view = surface.world_view(store.model())?;
-                let mut first = Some(view);
                 let mut groups: Vec<(&Appearance, Vec<Viewer>)> = Vec::new();
                 for v in needed {
                     let ctx = &contexts[v];
@@ -322,12 +320,10 @@ impl<M: 'static> WorldMount<M> {
                     }
                 }
                 let mut batch = Batch::new();
+                let empty = groups.is_empty();
                 for (ctx, group) in groups {
                     let theme = program.surface_theme(surface, &ctx.preferences, ctx.accessibility);
-                    let view = match first.take() {
-                        Some(v) => v,
-                        None => surface.world_view(store.model())?,
-                    };
+                    let view = surface.world_view_for(store.model(), &theme)?;
                     batch.extend(view.resolve_scoped(
                         &group,
                         ResolveContext {
@@ -346,7 +342,8 @@ impl<M: 'static> WorldMount<M> {
                         },
                     )?);
                 }
-                if let Some(view) = first {
+                if empty {
+                    let view = surface.world_view(store.model())?;
                     view.resolve_scoped(
                         &[],
                         ResolveContext {

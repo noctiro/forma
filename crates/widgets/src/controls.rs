@@ -1,7 +1,8 @@
 //! Value-producing controls.
 use super::progress::slider_track;
 use super::row;
-use crate::styles::{ButtonStyle, CheckboxStyle, SwitchStyle, interactive_part};
+use crate::design::{Design, Standard, Ui};
+use crate::styles::{ButtonStyle, CheckboxStyle, StepperStyle, SwitchStyle, interactive_part};
 use forma_model::{
     Affine2, Align, Binding, Color, Direction, EngineError, Input, Layout, Node, Response, Role,
     View,
@@ -30,7 +31,7 @@ pub fn button<'a, M: 'static>(label: impl Into<View<'a, M>>) -> View<'a, M> {
     build_button(ButtonContent::Label(label.into()))
 }
 
-enum ButtonContent<'a, M> {
+pub(super) enum ButtonContent<'a, M> {
     Label(View<'a, M>),
     Icon(View<'a, M>),
 }
@@ -38,7 +39,7 @@ enum ButtonContent<'a, M> {
 fn build_button<'a, M: 'static>(content: ButtonContent<'a, M>) -> View<'a, M> {
     View::compose(move |ctx| button_node(ctx, content))
 }
-fn button_node<M: 'static>(
+pub(super) fn button_node<M: 'static>(
     ctx: &forma_model::Context<'_>,
     content: ButtonContent<'_, M>,
 ) -> Result<Node<Binding<M>>, EngineError> {
@@ -58,7 +59,8 @@ fn button_node<M: 'static>(
     let content = match content {
         ButtonContent::Label(label) => label_ctx.child(0, label)?,
         ButtonContent::Icon(asset) => {
-            style.padding = config.padding.unwrap_or(forma_model::Insets::all(4));
+            // Text insets can exceed the width of a compact icon button.
+            style.padding = forma_model::Insets::all(4);
             config.icon.apply(
                 ctx,
                 label_ctx.child(
@@ -141,11 +143,11 @@ pub fn toggleable<'a, M: 'static>(
     content
         .checked(checked)
         .try_modify_with(move |ctx, mut node| {
-            node.state.checked = ctx.control.checked;
-            let next = !ctx.control.checked;
+            let checked = ctx.control.checked;
+            node.state.checked = checked;
             Ok(node
                 .role(role.into())
-                .on_click(Binding::new(move |_| Response::Message(change(next)))))
+                .on_click(Binding::new(move |_| Response::Message(change(!checked)))))
         })
 }
 
@@ -155,7 +157,25 @@ pub fn toggle_button<'a, M: 'static>(
     checked: bool,
     change: impl Fn(bool) -> M + Send + Sync + 'static,
 ) -> View<'a, M> {
-    toggleable(ToggleRole::Toggle, button(label), checked, change)
+    design_toggle(Ui::<Standard>::default(), label.into(), checked, change)
+}
+
+pub(crate) fn design_toggle<'a, M: 'static>(
+    ui: Ui<impl Design>,
+    label: View<'a, M>,
+    checked: bool,
+    change: impl Fn(bool) -> M + Send + Sync + 'static,
+) -> View<'a, M> {
+    View::compose(move |ctx| {
+        let checked = ctx.control.checked;
+        let action = Binding::new(move |_| Response::Message(change(!checked)));
+        ctx.compose(
+            ui.button_with(label, action)
+                .checked(checked)
+                .role(Role::Toggle),
+        )
+    })
+    .checked(checked)
 }
 
 /// Show a boolean setting and emit the proposed next value on activation.
@@ -168,7 +188,12 @@ pub fn switch<'a, M: 'static>(
     checked: bool,
     change: impl Fn(bool) -> M + Send + Sync + 'static,
 ) -> View<'a, M> {
-    toggle(label.into(), checked, change, ToggleKind::Switch)
+    toggleable(
+        ToggleRole::Switch,
+        switch_content(label.into()),
+        checked,
+        change,
+    )
 }
 
 /// Emit the requested check state.
@@ -177,14 +202,19 @@ pub fn checkbox<'a, M: 'static>(
     checked: bool,
     change: impl Fn(bool) -> M + Send + Sync + 'static,
 ) -> View<'a, M> {
-    toggle(label.into(), checked, change, ToggleKind::Checkbox)
+    toggleable(
+        ToggleRole::Checkbox,
+        toggle_content(label.into(), ToggleKind::Checkbox),
+        checked,
+        change,
+    )
 }
 enum ToggleKind {
     Switch,
     Checkbox,
 }
 
-fn checkmark(ink: u32) -> forma_model::ImageSpec {
+pub(super) fn checkmark(ink: u32) -> forma_model::ImageSpec {
     use forma_model::{ImageSpec, LineCap, LineJoin, Path, Stroke, VectorGraphic};
     use std::sync::LazyLock;
 
@@ -203,17 +233,84 @@ fn checkmark(ink: u32) -> forma_model::ImageSpec {
     ImageSpec::new(Arc::clone(&CHECK)).tint(ink)
 }
 
-fn toggle<'a, M: 'static>(
-    label: View<'a, M>,
-    checked: bool,
-    change: impl Fn(bool) -> M + Send + Sync + 'static,
-    kind: ToggleKind,
-) -> View<'a, M> {
-    let role = match kind {
-        ToggleKind::Switch => ToggleRole::Switch,
-        ToggleKind::Checkbox => ToggleRole::Checkbox,
+fn switch_indicator<M>(
+    ctx: &forma_model::Context<'_>,
+    style: &SwitchStyle,
+    fill: u32,
+    ink: u32,
+) -> Node<Binding<M>> {
+    let checked = ctx.control.checked;
+    let motion = ctx.theme.motion_for(forma_model::MotionRole::State);
+    let [w, h] = style.track_size.unwrap_or([30, 16]);
+    let h = h.max(5);
+    let w = w.max(h);
+    let inset = style.inset.unwrap_or(2).min((h - 1) / 2);
+    let inner = h - 2 * inset;
+    let [tw, th] = style.thumb_size.unwrap_or([inner, inner]);
+    let tw = tw.clamp(1, w - 2 * inset);
+    let th = th.clamp(1, inner);
+    let outset = style.thumb_outset.min((u16::MAX - w) / 2);
+    let travel = i32::from(w - 2 * inset - tw) * if ctx.i18n.direction().is_rtl() { -1 } else { 1 };
+    let thumb = Node::new(ctx.id.part("thumb").to_string())
+        .size(tw + 2 * outset, th + 2 * outset)
+        .rounded(style.thumb_radius.unwrap_or_else(|| tw.min(th) / 2))
+        .bg_rgb(ink);
+    let thumb = style.thumb.apply(ctx, thumb);
+    let offset = crate::switch::drag_offset(ctx);
+    let thumb = if motion.is_some() || offset.is_some() {
+        let x = (if checked { travel } else { 0i32 })
+            .saturating_add(offset.unwrap_or(0))
+            .clamp(travel.min(0), travel.max(0));
+        thumb
+            .with_layer(|l| {
+                l.snap_translation = true;
+                l.transform = Affine2::translation(x, 0)
+            })
+            .transition(if offset.is_some() {
+                forma_model::Motion::immediate()
+            } else {
+                motion.unwrap_or_else(forma_model::Motion::immediate)
+            })
+    } else {
+        thumb
     };
-    let content = View::compose(move |ctx| {
+    let track = Node::row(ctx.id.part("track").to_string())
+        .size(w, h)
+        .rounded(style.track_radius.unwrap_or(h / 2))
+        .bg_rgb(fill);
+    let track = interactive_part(ctx, &style.track, None).apply(ctx, track);
+    let track = if let Some(motion) = motion {
+        track.transition(motion)
+    } else {
+        track
+    };
+    // A thumb with a halo needs a larger box. Keep a plain switch at two nodes.
+    let indicator = if outset == 0 {
+        track
+    } else {
+        let offset = outset as i16 - inset as i16;
+        Node::row(ctx.id.part("indicator").to_string())
+            .size(w + 2 * outset, h + 2 * outset)
+            .child(track.at(offset, offset))
+    };
+    indicator
+        .padding(inset)
+        .align(Align::Center)
+        .justify(if checked && motion.is_none() && offset.is_none() {
+            Align::End
+        } else {
+            Align::Start
+        })
+        .child(thumb)
+}
+
+/// Standard track, thumb and caption. Reads the effective value from its owner.
+pub fn switch_content<'a, M: 'static>(label: View<'a, M>) -> View<'a, M> {
+    toggle_content(label, ToggleKind::Switch)
+}
+
+fn toggle_content<'a, M: 'static>(label: View<'a, M>, kind: ToggleKind) -> View<'a, M> {
+    View::compose(move |ctx| {
         let mut effective = ctx.clone();
         let checked = ctx.control.checked;
         // The outer row's background is independent of the indicator.
@@ -238,46 +335,7 @@ fn toggle<'a, M: 'static>(
         let (indicator, caption, label_first) = match kind {
             ToggleKind::Switch => {
                 let style = ctx.style::<SwitchStyle>();
-                let [w, h] = style.track_size.unwrap_or([30, 16]);
-                let h = h.max(5);
-                let w = w.max(h);
-                let inset = style.inset.unwrap_or(2).min((h - 1) / 2);
-                let inner = h - 2 * inset;
-                let [tw, th] = style.thumb_size.unwrap_or([inner, inner]);
-                let tw = tw.clamp(1, w - 2 * inset);
-                let th = th.clamp(1, inner);
-                let travel = i32::from(w - 2 * inset - tw)
-                    * if ctx.i18n.direction().is_rtl() { -1 } else { 1 };
-                let thumb = Node::new(ctx.id.part("thumb").to_string())
-                    .size(tw, th)
-                    .rounded(style.thumb_radius.unwrap_or_else(|| tw.min(th) / 2))
-                    .bg_rgb(ink);
-                let thumb = style.thumb.apply(ctx, thumb);
-                let thumb = if let Some(motion) = motion {
-                    thumb
-                        .with_layer(|l| {
-                            l.snap_translation = true;
-                            l.transform = Affine2::translation(if checked { travel } else { 0 }, 0)
-                        })
-                        .transition(motion)
-                } else {
-                    thumb
-                };
-                let node = interactive_part(ctx, &style.track, None).apply(
-                    ctx,
-                    Node::row(ctx.id.part("track").to_string())
-                        .size(w, h)
-                        .padding(inset)
-                        .align(Align::Center)
-                        .justify(if checked && motion.is_none() {
-                            Align::End
-                        } else {
-                            Align::Start
-                        })
-                        .rounded(style.track_radius.unwrap_or(h / 2))
-                        .bg_rgb(fill)
-                        .child(thumb),
-                );
+                let node = switch_indicator(ctx, &style, fill, ink);
                 (node, style.label.clone(), style.label_first)
             }
             ToggleKind::Checkbox => {
@@ -317,12 +375,17 @@ fn toggle<'a, M: 'static>(
                         .rounded(
                             square
                                 .radius
-                                .unwrap_or_else(|| theme.decoration.radii[1].min(size / 4)),
+                                .unwrap_or_else(|| theme.decoration.control_radius().min(size / 4)),
                         )
                         .border(1, border)
                         .bg_rgb(fill)
                         .child(mark),
                 );
+                let node = if let Some(motion) = motion {
+                    node.transition(motion)
+                } else {
+                    node
+                };
                 (node, square.label.clone(), square.label_first)
             }
         };
@@ -337,11 +400,6 @@ fn toggle<'a, M: 'static>(
 
         let label = label_ctx.child(0, label)?;
         let name = label.semantic_label();
-        let indicator = if let Some(motion) = motion {
-            indicator.transition(motion)
-        } else {
-            indicator
-        };
         let mut node = ctx
             .node()
             .layout(Layout::Row)
@@ -352,14 +410,25 @@ fn toggle<'a, M: 'static>(
             } else {
                 [indicator, label]
             });
+        if label_first {
+            node.style.justify = Align::SpaceBetween;
+        }
         node.label = name;
         Ok(node)
-    });
-    toggleable(role, content, checked, change)
+    })
 }
 
 /// A number control with keyboard and pointer steps.
 pub fn stepper<'a, M: 'static>(
+    range: RangeInclusive<u32>,
+    value: u32,
+    change: impl Fn(u32) -> M + Send + Sync + 'static,
+) -> View<'a, M> {
+    design_stepper(Ui::<Standard>::default(), range, value, change)
+}
+
+pub(crate) fn design_stepper<'a, M: 'static>(
+    ui: Ui<impl Design>,
     range: RangeInclusive<u32>,
     value: u32,
     change: impl Fn(u32) -> M + Send + Sync + 'static,
@@ -376,19 +445,46 @@ pub fn stepper<'a, M: 'static>(
     let value = value.clamp(lo, hi);
     let change = Arc::new(change);
     let less = Arc::clone(&change);
-    row([
-        button("−")
-            .enabled(value > lo)
-            .on_input(move |_| less(value.saturating_sub(1).max(lo))),
-        View::compose(move |ctx| {
-            let mut t = ctx.typography();
-            t.font = t.font.with_charset(ctx.i18n.number_charset());
-            Ok(ctx.text_node(ctx.i18n.number(value).into()).typography(t))
-        }),
-        button("+")
-            .enabled(value < hi)
-            .on_input(move |_| change(value.saturating_add(1).min(hi))),
-    ])
+    let minus = ui
+        .button_with(
+            "−",
+            Binding::new(move |_| Response::Message(less(value.saturating_sub(1).max(lo)))),
+        )
+        .enabled(value > lo);
+    let number = View::compose(move |ctx| {
+        let mut t = ctx.typography();
+        t.font = t.font.with_charset(ctx.i18n.number_charset());
+        Ok(ctx.text_node(ctx.i18n.number(value).into()).typography(t))
+    });
+    let plus = ui
+        .button_with(
+            "+",
+            Binding::new(move |_| Response::Message(change(value.saturating_add(1).min(hi)))),
+        )
+        .enabled(value < hi);
+    View::compose(move |ctx| {
+        let content = match *ctx.style::<StepperStyle>() {
+            StepperStyle::Separate => row([minus, number, plus]),
+            StepperStyle::Joined => {
+                let rtl = ctx.i18n.direction().is_rtl();
+                let half = |button: View<'a, M>, left| {
+                    button.style(move |s| {
+                        let c = &mut s.appearance.corners;
+                        if left {
+                            c.top_right = 0;
+                            c.bottom_right = 0;
+                        } else {
+                            c.top_left = 0;
+                            c.bottom_left = 0;
+                        }
+                    })
+                };
+                let pair = row([half(minus, !rtl), half(plus, rtl)]).gap(1);
+                row([number, pair])
+            }
+        };
+        ctx.compose(content)
+    })
     .align(Align::Center)
     .style_with(|t, s| s.gap = forma_model::Gap::all(t.metrics.gap))
     .optional_focus_group()

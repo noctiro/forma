@@ -80,6 +80,14 @@ use std::{convert::Infallible, sync::Arc};
 /// A non-capturing factory evaluated only when preparing a pack.
 pub type StaticVisual = fn() -> Visual<'static>;
 
+/// Pack resources installed by a design, including inactive presets.
+pub type ResourceHook = fn(&mut forma_render::Atlas) -> Result<(), EngineError>;
+
+use forma_model::DesignIndex;
+pub(crate) fn design_index(theme: &Theme) -> usize {
+    theme.style::<DesignIndex>(Default::default(), false).0
+}
+
 type Update<S, M, E> = dyn Fn(&mut Model<'_, S>, M, UpdateContext) -> Effects<M, E> + Send + Sync;
 
 /// A specific state and scroll position to exercise during resource checks.
@@ -123,6 +131,7 @@ pub struct Program<S, M, E = Infallible> {
     world_animation: Option<Arc<WorldAnimation<M>>>,
     world_effect: Option<Arc<WorldEffect<E>>>,
     surfaces: Vec<Surface<S, M>>,
+    resources: Vec<ResourceHook>,
     localization: Option<&'static forma_i18n::Catalog>,
     theme: Theme,
     presets: Vec<(forma_model::ThemeId, Theme)>,
@@ -213,13 +222,21 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         init: impl Fn() -> S + Send + Sync + 'static,
         update: impl Fn(&mut Model<'_, S>, M, UpdateContext) -> R + Send + Sync + 'static,
     ) -> Self {
+        Self::empty(
+            Arc::new(init),
+            Arc::new(move |s, m, ctx| update(s, m, ctx).into()),
+        )
+    }
+
+    fn empty(init: Arc<dyn Fn() -> S + Send + Sync>, update: Arc<Update<S, M, E>>) -> Self {
         Self {
-            init: Arc::new(init),
+            init,
             admission: None,
             world_animation: None,
             world_effect: None,
-            update: Arc::new(move |s, m, ctx| update(s, m, ctx).into()),
+            update,
             surfaces: Vec::new(),
+            resources: Vec::new(),
             localization: None,
             theme: Theme::dark(),
             presets: Vec::new(),
@@ -275,6 +292,57 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     /// Input defaults used by screen hosts.
     pub fn pointer_settings(&self) -> forma_model::PointerSettings {
         self.pointer
+    }
+
+    /// Register pack artwork. The same hook may be shared by several variants.
+    pub fn resources(mut self, hooks: impl IntoIterator<Item = ResourceHook>) -> Self {
+        for hook in hooks {
+            if !self
+                .resources
+                .iter()
+                .any(|f| std::ptr::fn_addr_eq(*f, hook))
+            {
+                self.resources.push(hook);
+            }
+        }
+        self
+    }
+    /// Borrow the resource declarations for this program.
+    pub fn resource_hooks(&self) -> &[ResourceHook] {
+        &self.resources
+    }
+
+    /// Attach an alternate set of view builders in declaration order.
+    /// # Errors
+    /// Rejects variants that change route metadata or the number of surfaces.
+    #[doc(hidden)]
+    pub fn bind_design(
+        mut self,
+        first: usize,
+        register: impl FnOnce(Self) -> Self,
+    ) -> Result<Self, EngineError> {
+        // Only collect routes. A second registration must never install a second
+        // set of samples, preferences or other application-wide configuration.
+        let alternate = register(Self::empty(
+            Arc::clone(&self.init),
+            Arc::clone(&self.update),
+        ))
+        .surfaces;
+        if self.surfaces.len().checked_sub(first) != Some(alternate.len()) {
+            return Err(EngineError::InvalidState(
+                "designs must register the same surfaces",
+            ));
+        }
+        for (route, other) in self.surfaces[first..].iter_mut().zip(alternate) {
+            route.add_variant(other)?;
+        }
+        Ok(self)
+    }
+
+    /// Associate an already bound set of builders with an appearance preset.
+    #[doc(hidden)]
+    pub fn design_preset(self, name: forma_model::ThemeId, index: usize, theme: Theme) -> Self {
+        self.theme_preset(name, theme.with_style(DesignIndex(index)))
     }
 
     /// Register an alternate theme for resource discovery and live selection.

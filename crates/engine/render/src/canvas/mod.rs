@@ -28,6 +28,10 @@ pub struct CanvasFrame<Action> {
     hovered_tooltip: Option<String>,
     interaction: crate::canvas::Interaction,
     declaration: Option<Arc<Node>>,
+    #[doc(hidden)]
+    pub locals: Option<Arc<forma_model::LocalDeclaration>>,
+    #[doc(hidden)]
+    pub design: forma_model::DesignIndex,
     stream: Arc<GlyphStream>,
     plan: Option<RenderPlan>,
     static_effects: StaticEffects,
@@ -282,6 +286,8 @@ impl<Action> CanvasFrame<Action> {
             modal_node,
             hovered_tooltip: None,
             interaction: Default::default(),
+            locals: tree.locals.clone(),
+            design: tree.design,
             declaration: plan.as_ref().map(|_| tree),
             plan,
             budget: profile.budget,

@@ -27,6 +27,7 @@ pub fn press<A>(hit: &PointerHit<'_, A>, button: MouseButton, modifiers: Modifie
 /// A gesture follows a stable control key and keeps the original local press
 /// point even if the control moves or the frame is reordered.
 pub struct DragCapture {
+    design: forma_model::DesignIndex,
     original: usize,
     key: String,
     local: [i32; 2],
@@ -53,6 +54,7 @@ impl DragCapture {
         let grab = hit.grab_offset(local);
         let (local, size) = hit.input_coordinates(local, grab.unwrap_or_default());
         Some(Self {
+            design: frame.design,
             original: id,
             key: hit.area.key.to_string(),
             local,
@@ -68,6 +70,9 @@ impl DragCapture {
     }
 
     fn target<A>(&self, frame: &CanvasFrame<A>) -> Option<usize> {
+        if frame.design != self.design {
+            return None;
+        }
         let hit = frame
             .target(self.original)
             .filter(|hit| hit.area.key.as_str() == self.key)
@@ -208,6 +213,7 @@ fn intent<A>(
             Some([rect.left + rect.width / 2, rect.top + rect.height / 2])
         });
     let (direction, delta) = match key {
+        Shortcut::Escape => return None,
         Shortcut::Home | Shortcut::End | Shortcut::PageUp | Shortcut::PageDown => {
             let point = point?;
             let sign = if matches!(key, Shortcut::Home | Shortcut::PageUp) {

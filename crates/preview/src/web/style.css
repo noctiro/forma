@@ -148,10 +148,8 @@ dd { text-align: end }
 #buttons form textarea{color:inherit;background:var(--control);border:1px solid var(--line);padding:7px 12px;border-radius:7px}
 #buttons form button{margin-inline-end:12px}
 #buttons>[data-index]{position:absolute;cursor:inherit;pointer-events:none;background:transparent;border:0;border-radius:0;padding:0}
-#buttons>[data-index] span{position:absolute;pointer-events:auto;background:white;opacity:0}
-#buttons>[data-index]:hover span{opacity:.12}
-#buttons>[data-index]:active span{opacity:.27}
-@media(prefers-reduced-motion:no-preference){body:not(.still) #buttons>[data-index] span{transition:opacity .15s ease-out}}
+/* The canvas paints interaction states. Only the hit-region inspector paints these targets. */
+#buttons>[data-index] span{position:absolute;pointer-events:auto}
 #buttons>[data-index]:focus-visible{outline:3px solid #ffce58;outline-offset:-3px}
 @media(forced-colors:active){#buttons>[data-index]:focus-visible{outline-color:Highlight}}
 #buttons>[data-index][data-drag=true] span{touch-action:none;user-select:none;-webkit-user-select:none}
@@ -159,6 +157,7 @@ dd { text-align: end }
 #cursor-tile{position:absolute;transform:translate(-50%,-50%);pointer-events:none}
 #canvas.hits [data-index] span{background:#fbab62;opacity:.35}
 #canvas.hits [data-index]:hover span{opacity:.55}
+#canvas.hits [data-index]:active span{opacity:.75}
 #box-overlay{position:absolute;pointer-events:none;inset:0}
 #box-overlay>span{position:absolute;outline:1px solid var(--accent);background:rgb(102 227 191 / .12)}
 #box-overlay>span+span{outline-color:#ffce58;background:transparent}

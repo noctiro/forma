@@ -1,6 +1,8 @@
 //! Borrowed component declarations. Resolution consumes the declaration and owns all frame data.
 mod bars;
 mod input;
+mod local;
+pub use local::{DesignIndex, Local, LocalChange, LocalDeclaration, LocalState};
 mod properties;
 mod resolved;
 use crate::{Availability, Control, EngineError, Node, Theme};
@@ -51,6 +53,9 @@ pub struct Context<'a> {
     pub height: crate::Size,
     /// Scroll positions retained by this mount.
     pub viewports: &'a Viewports,
+    locals: Option<&'a LocalState>,
+    design: DesignIndex,
+    declarations: &'a std::cell::RefCell<LocalDeclaration>,
     position: Option<&'a ScrollPosition>,
     sampling: bool,
     has_bars: &'a std::cell::Cell<bool>,
@@ -316,6 +321,23 @@ impl<'a, M: 'static> View<'a, M> {
         sampling: bool,
         namespace: NodeId,
     ) -> Result<Node<Binding<M>>, EngineError> {
+        self.compose_mounted(theme, viewports, capabilities, sampling, namespace, None)
+    }
+
+    /// Compose with the viewport positions and optional control drafts of a mounted surface.
+    /// # Errors
+    /// Propagates invalid declarations and unsupported capabilities.
+    pub fn compose_mounted(
+        self,
+        theme: &Theme,
+        viewports: &Viewports,
+        capabilities: crate::Capabilities,
+        sampling: bool,
+        namespace: NodeId,
+        locals: Option<&LocalState>,
+    ) -> Result<Node<Binding<M>>, EngineError> {
+        let declarations = std::cell::RefCell::new(LocalDeclaration::default());
+        let design = *theme.style::<DesignIndex>(Control::default(), false);
         let has_bars = std::cell::Cell::new(false);
         let mut tree = self.resolve_at(
             &Context {
@@ -325,6 +347,9 @@ impl<'a, M: 'static> View<'a, M> {
                 i18n: Default::default(),
                 style_edits: None,
                 viewports,
+                locals,
+                design,
+                declarations: &declarations,
                 position: None,
                 sampling,
                 has_bars: &has_bars,
@@ -345,6 +370,11 @@ impl<'a, M: 'static> View<'a, M> {
             0,
             capabilities,
         )?;
+        let declarations = declarations.into_inner();
+        if declarations != LocalDeclaration::default() {
+            tree.locals = Some(Arc::new(declarations));
+        }
+        tree.design = design;
         if has_bars.get() {
             bars::link(&mut tree, capabilities)?;
         }
@@ -370,13 +400,14 @@ impl<'a, M: 'static> View<'a, M> {
             Some(key) => parent.id.keyed(key),
             None => parent.id.slot(slot),
         };
-        self.resolve_with_id(parent, id, capabilities)
+        self.resolve_with_id(parent, id, capabilities, false)
     }
     fn resolve_with_id(
         self,
         parent: &Context<'_>,
         id: NodeId,
         capabilities: crate::Capabilities,
+        same_owner: bool,
     ) -> Result<Node<Binding<M>>, EngineError> {
         let mut control = self.control;
         if self.loading {
@@ -396,18 +427,37 @@ impl<'a, M: 'static> View<'a, M> {
                 parent.foreground
             }
         });
+        if same_owner {
+            control.selected |= parent.control.selected;
+            control.checked |= parent.control.checked;
+            control.expanded |= parent.control.expanded;
+            if control.tone == crate::Tone::Neutral {
+                control.tone = parent.control.tone;
+            }
+        }
         let ctx = Context {
             capabilities,
             id,
             theme,
             i18n: parent.i18n,
-            style_edits: None,
+            style_edits: if same_owner { parent.style_edits } else { None },
             control,
-            primary: self.primary,
+            primary: self.primary || (same_owner && parent.primary),
             follow: self.follow,
-            width: self.width,
-            height: self.height,
+            width: if same_owner && self.width == crate::Size::Auto {
+                parent.width
+            } else {
+                self.width
+            },
+            height: if same_owner && self.height == crate::Size::Auto {
+                parent.height
+            } else {
+                self.height
+            },
             viewports: parent.viewports,
+            locals: parent.locals,
+            design: parent.design,
+            declarations: parent.declarations,
             position: None,
             sampling: parent.sampling,
             has_bars: parent.has_bars,
@@ -709,7 +759,8 @@ impl<'a, M: 'static> View<'a, M> {
         let base = self.resolve;
         self.resolve = Box::new(move |ctx| {
             let node = base(ctx)?;
-            let variant = alternative.resolve_with_id(ctx, ctx.id.clone(), ctx.capabilities)?;
+            let variant =
+                alternative.resolve_with_id(ctx, ctx.id.clone(), ctx.capabilities, false)?;
             Ok(node.at_width(width, variant))
         });
         self

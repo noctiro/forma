@@ -11,8 +11,8 @@
 //! | Space or separate children | [`spacer`], [`divider`] |
 //! | Group content | [`card`], [`panel`], [`modal`], [`accordion`] |
 //! | Trigger an action | [`button`](fn@button), [`icon_button`] |
-//! | Edit a value | [`switch`], [`checkbox`], [`toggle_button`], [`slider`], [`stepper`] |
-//! | Choose an option | [`tabs`], [`radio_group`], [`segmented_control`], [`select`] |
+//! | Edit a value | [`switch()`], [`checkbox`], [`toggle_button`], [`slider`], [`stepper`] |
+//! | Choose an option | [`picker()`], [`tabs`], [`radio_group`], [`segmented_control`], [`select`] |
 //! | Give custom views behavior | [`toggleable`], [`choice_group`], [`slider_with`] |
 //! | Offer floating actions | [`menu`], [`popover`], [`context_menu`] |
 //! | Browse data | [`list`], [`table`], [`tree`], [`virtual_list`] |
@@ -42,10 +42,18 @@ mod collections;
 mod containers;
 mod content;
 mod controls;
+pub mod design;
 mod feedback;
 mod minecraft;
 mod progress;
 mod selection;
+pub mod switch;
+/// Composable single-choice presentations.
+pub mod picker {
+    pub use crate::selection::{
+        choice, inline_picker as inline, menu_picker as menu, segmented_picker as segmented,
+    };
+}
 pub mod styles;
 mod virtual_list;
 
@@ -53,7 +61,7 @@ pub use collections::{
     accordion, context_menu, list, menu, popover, select, split_pane, table, tree,
 };
 pub use containers::{
-    card, column, divider, flow, grid, modal, panel, row, scroll_bar, scroll_indicator,
+    card, column, dialog, divider, flow, grid, modal, panel, row, scroll_bar, scroll_indicator,
     scroll_view, spacer, stack,
 };
 pub use content::{canvas, image, static_layer, text};
@@ -64,7 +72,9 @@ pub use controls::{
 pub use feedback::{alert, badge, loading, toast, tooltip};
 pub use minecraft::{avatar, item_grid, item_slot, slot, stack_count};
 pub use progress::{progress_bar, progress_ring};
-pub use selection::{ChoiceRole, choice_group, menu_item, radio_group, segmented_control, tabs};
+pub use selection::{
+    ChoiceRole, choice_group, choice_list, menu_item, picker, radio_group, segmented_control, tabs,
+};
 pub use virtual_list::virtual_list;
 
 #[cfg(test)]

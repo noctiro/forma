@@ -816,6 +816,12 @@ fn timed_alpha_survives_translucent_layer_composition() {
 #[test]
 fn structural_changes_must_rebuild_the_input_and_animation_bindings() {
     let before = Node::new("item").dynamic().on_animation(1);
+    let mut changed = before.clone();
+    changed.design = forma::model::DesignIndex(1);
+    assert!(FramePatch::between(&before, &changed).is_none());
+    let mut owner = before.clone();
+    owner.locals = Some(Default::default());
+    assert!(FramePatch::between(&before, &owner).is_none());
     let rebound = before.clone().on_animation(2);
     assert!(FramePatch::between(&before, &rebound).is_none());
     let passive = before.clone().with_layer(|layer| layer.draw_only = true);

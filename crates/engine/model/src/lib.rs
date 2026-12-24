@@ -96,8 +96,9 @@ pub use vector::{
 };
 
 pub use view::{
-    Binding, Bindings, Context, DragEvent, DragPhase, Input, NodeId, Resolved, Response,
-    ScrollInput, ScrollPosition, ScrollRequest, ScrollSource, SessionId, Shortcut, View, Visual,
+    Binding, Bindings, Context, DesignIndex, DragEvent, DragPhase, Input, Local, LocalChange,
+    LocalDeclaration, LocalState, NodeId, Resolved, Response, ScrollInput, ScrollPosition,
+    ScrollRequest, ScrollSource, SessionId, Shortcut, View, Visual,
 };
 
 pub use virtual_list::{RowIndex, ScrollAnchor, VirtualList, VirtualWindow};

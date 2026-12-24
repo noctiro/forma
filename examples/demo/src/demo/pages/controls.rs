@@ -117,18 +117,18 @@ impl Ui {
                     .width(edge(i + 1) - edge(i));
                 (i as u8, text)
             });
-            let strip = forma::widgets::segmented_control(items, current, move |index| {
-                Action::Set(slot, index)
-            })
-            .key(key)
-            .size(width, 44)
-            .customize::<forma::theme::SegmentedControlStyle>(|style| {
-                style.inset = Some(4);
-                style.radius = Some(12);
-                style.gap = Some(0);
-                style.item.padding = Some(Insets::ZERO);
-                style.item.radius = Some(8);
-            });
+            let strip = self
+                .components
+                .segmented_control(items, current, move |index| Action::Set(slot, index))
+                .key(key)
+                .size(width, 44)
+                .customize::<forma::theme::SegmentedControlStyle>(|style| {
+                    style.inset = Some(4);
+                    style.radius = Some(12);
+                    style.gap = Some(0);
+                    style.item.padding = Some(Insets::ZERO);
+                    style.item.radius = Some(8);
+                });
             // The drawing surface stores messages. A choice depends only on its key.
             return self.component(strip).map_actions(|binding| {
                 match binding.dispatch(&forma::model::Input::Confirm) {

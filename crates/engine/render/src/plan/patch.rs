@@ -108,6 +108,11 @@ impl FramePatch {
         old: &forma_model::Node<A>,
         next: &forma_model::Node<A>,
     ) -> Option<Self> {
+        // A paint patch retains the previous input map and mount metadata.
+        // A new component family or set of draft owners needs a new frame.
+        if old.design != next.design || old.locals != next.locals {
+            return None;
+        }
         let mut patch = Self::default();
         patch.diff(old, next).then_some(patch)
     }

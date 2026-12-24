@@ -65,15 +65,18 @@ impl Ui {
             .hovered(tint(0.17))
             .focused(tint(0.10))
             .pressed(tint(0.26));
-        let button =
-            forma::widgets::button(forma::model::View::compose(|ctx| Ok(ctx.node().size(0, 0))))
-                .key(key)
-                .customize::<ButtonStyle>(move |s| {
-                    s.radius = Some(mask.radius.into());
-                    s.padding = Some(Insets::ZERO);
-                    s.body = style.clone();
-                })
-                .on_press(action);
+        let button = self
+            .components
+            .button(
+                forma::model::View::compose(|ctx| Ok(ctx.node().size(0, 0))),
+                action,
+            )
+            .key(key)
+            .customize::<ButtonStyle>(move |s| {
+                s.radius = Some(mask.radius.into());
+                s.padding = Some(Insets::ZERO);
+                s.body = style.clone();
+            });
         self.component(button)
             .map_actions(|_| action)
             .named(title)
@@ -267,7 +270,10 @@ impl Ui {
     }
 
     pub(super) fn modal_panel(&self, key: &str, dialog: Widget) -> Widget {
-        let view = forma::widgets::modal(forma::model::View::from_node(dialog)).key(key);
+        let view = self
+            .components
+            .modal(forma::model::View::from_node(dialog))
+            .key(key);
         self.component(view)
             .try_map_actions(|binding| {
                 binding

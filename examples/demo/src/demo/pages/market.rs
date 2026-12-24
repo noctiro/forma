@@ -2,7 +2,7 @@ use super::*;
 use forma::model::{Axis, Capabilities, NodeId, PlayerProfile, ScrollAxis, View, Viewports};
 use forma::model::{NativeAsset, SoundCue};
 use forma::theme::{ItemSlotStyle, PaintPatch, PartStyle, ScrollBarStyle};
-use forma::widgets::{avatar, column, grid, item_slot, row, scroll_indicator, text, tooltip};
+use forma::widgets::{avatar, column, grid, item_slot, row, text};
 
 /// Market controls emit fixed messages. Embed them in the demo drawing surface.
 fn controls(view: View<'_, Action>, theme: &Theme) -> Result<Widget, EngineError> {
@@ -47,7 +47,7 @@ impl Ui {
             .enumerate()
             .map(|(index, (resource, label, count))| {
                 let key = format!("inventory-{index}");
-                let tip = tooltip(
+                let tip = self.components.tooltip(
                     column([text(chinese.text(label)).title(), text(english.text(label))]).gap(2),
                 );
                 let active = usize::from(selected) == index;
@@ -118,7 +118,8 @@ impl Ui {
                     .size(460, 196)
                     .gap(10)
                     .scrollable(ScrollAxis::Vertical),
-                scroll_indicator(&NodeId::new("stock").child("items"), Axis::Vertical)
+                self.components
+                    .scroll_indicator(&NodeId::new("stock").child("items"), Axis::Vertical)
                     .customize::<ScrollBarStyle>(|s| {
                         s.track = PartStyle::default()
                             .base(PaintPatch::default().background(Color::Control));

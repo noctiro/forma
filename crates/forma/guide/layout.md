@@ -110,6 +110,40 @@ let frame = page.resolve(&theme)?;
 - `forma::theme` contains the complete set of component styles. A switch has independent `track`, `thumb` and `label` parts. Use `LabelStyle` for caption colors and `PartStyle` for the base paint and optional focused, hovered and pressed patches. Patches apply in that order, with later values winning per property. To preserve a textured surface, put its image in the base patch and change its tint or opacity on interaction.
 - `TextStyle` selects a title, heading, body, label or caption. Customize a role with `with_text_style`. Native Minecraft text keeps its client metrics. Packaged fonts support distinct sizes and line heights.
 
+## Start from a design system
+
+A [design](crate::guide::components#let-a-design-choose-the-interaction) supplies controls, a theme and pack resources. Use `Program::design` for one system and `Program::views` for a runtime choice. Declare the surfaces once. Presets with the same `Design` type share their component implementations. Keep `Views::register` focused on view builders. Register samples, native forms and application settings on the outer program. The builder validates that each design declares the same routes in the same order.
+
+```rust
+use forma::{prelude::*, design::{liquid_glass, material}};
+
+struct Settings;
+impl Views<bool, bool> for Settings {
+    fn register<D: Design>(&self, app: Program<bool, bool>, ui: Ui<D>) -> Program<bool, bool> {
+        app.screen("settings", move |on| ui.switch("Music", *on, |next| next))
+    }
+}
+
+let brand = material::light().theme_with(|theme| theme.with_color(Color::Accent, 0x3341ab));
+let app = Program::new(|| false, |on, value| *on = value)
+    .views(Settings, brand)
+    .preset("night", material::dark())
+    .preset("glass", liquid_glass::system()?)
+    .build()?
+    .theme_for_viewer(|_, viewer| {
+        if viewer.player == PlayerId(2) {
+            ThemePreferences::preset("glass")
+        } else {
+            ThemePreferences::default()
+        }
+    });
+# Ok::<(), EngineError>(())
+```
+
+Keep shared colors, type, spacing and motion in `Theme`. Add a typed extension with `with_style` or compute a state-dependent value with `with_style_fn`. Both replace a registration. Use `edit_style` to change a field while preserving an inherited factory and its high-contrast behavior. Use `.theme_with(...)` for a subtree and `.customize::<T>(...)` for a single component. These edits preserve the selected design.
+
+The workbench registers assets for all installed systems when building the pack. The [Design example](../../../examples/design/README.md#liquid-glass) supplies its own world effect. Standalone drawings outside a program can call `liquid_glass::register(&mut atlas)?` directly.
+
 ## Adjust a switch without resizing its label
 
 `.width(...)` sizes the whole row. `SwitchStyle::track_size(width, height)` sizes just the track. Music inherits the theme’s track size. Voice overrides it and places its caption first.
@@ -137,7 +171,7 @@ assert_eq!((voice_track.width, voice_track.height), (Size::Px(32), Size::Px(16))
 # Ok::<(), EngineError>(())
 ```
 
-The default track measures 30 × 16 logical pixels. Height is at least 5 and width is at least the height. Thumb travel equals width minus height.
+The default track measures 30 × 16 logical pixels. Height is at least 5 and width is at least the height. The default thumb travels the track width minus its height. A custom thumb travels the remaining inner width after the two insets and its own width. `thumb_outset` adds space for artwork such as a shadow around the thumb and leaves the travel distance unchanged.
 
 ## Add a third-party style
 
@@ -212,4 +246,4 @@ A `modal(body)` gets a full-screen shade from `ModalStyle`. The default `Scrim` 
 
 Blank or duplicate preset IDs fail validation. Live hosts fall back to the default when a saved ID is missing and retain the player’s other preferences. Register fonts and images for all presets, including resources used only during interaction. Use program samples for additional model states and viewport positions. Static layers are compiled once with the program default.
 
-Run `cargo run -p forma-themes -- preview` for a two-player example with an image used only on hover. Replace `preview` with `check --full` to validate its resources.
+Run `cargo run -p forma-design -- preview` for a two-player example with an image used only on hover. Replace `preview` with `check --full` to validate its resources.

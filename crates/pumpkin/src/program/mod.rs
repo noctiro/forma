@@ -371,7 +371,15 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
                             let geometry = if let Some(build) = &declaration {
                                 build().bounds_for(viewer)
                             } else {
-                                surface.world_view(store.model())?.bounds_for(viewer)
+                                let prefs =
+                                    host.program
+                                        .preferences(surface, store.model(), Some(viewer));
+                                let theme =
+                                    host.program
+                                        .surface_theme(surface, &prefs, Default::default());
+                                surface
+                                    .world_view_for(store.model(), &theme)?
+                                    .bounds_for(viewer)
                             };
                             bounds.insert(login.user, (store.revision(), geometry));
                         }
@@ -637,29 +645,26 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
                 .unwrap_or_else(|| Arc::clone(&lock(&self.session)));
             binding.dispatch_in(ctx.input(), session.viewports(), session.id())
         };
-        match (response, local) {
-            (Response::Ignored, _) => Ok(()),
-            (Response::Message(message), None) => self.update(ctx, message),
-            (Response::Message(message), Some(previous)) => {
-                let viewer =
-                    self.host
-                        .mount(self.id.clone(), Default::default(), Arc::clone(&previous));
-                let result = viewer.update(ctx, message);
-                viewer.finish_viewer_update(ctx, &previous, result)
+        if matches!(response, Response::Ignored) {
+            return Ok(());
+        }
+        if let Some(previous) = local {
+            let mut next = Arc::clone(&previous);
+            let Some(message) = Session::apply_shared(&mut next, response) else {
+                return ctx.save_session(&previous, next);
+            };
+            let viewer = self.host.mount(self.id.clone(), Default::default(), next);
+            let result = viewer.update(ctx, message);
+            viewer.finish_viewer_update(ctx, &previous, result)
+        } else {
+            if let Response::Message(message) = response {
+                return self.update(ctx, message);
             }
-            (
-                scroll @ (Response::Scroll { .. } | Response::ScrollCapture { .. }),
-                Some(previous),
-            ) => {
-                // Moving a lazy window needs only the viewport map, never a new mount or timers.
-                let mut next = Arc::clone(&previous);
-                Session::apply_shared(&mut next, scroll);
-                ctx.save_session(&previous, next)
-            }
-            (scroll @ (Response::Scroll { .. } | Response::ScrollCapture { .. }), None) => {
-                Session::apply_shared(&mut lock(&self.session), scroll);
-                ctx.request_render();
-                Ok(())
+            let message = Session::apply_shared(&mut lock(&self.session), response);
+            ctx.request_render();
+            match message {
+                Some(message) => self.update(ctx, message),
+                None => Ok(()),
             }
         }
     }

@@ -181,6 +181,21 @@ impl Default for Metrics {
         }
     }
 }
+impl Metrics {
+    /// Minimum interactive height for a shared size class.
+    pub const fn height(&self, size: ControlSize) -> u16 {
+        self.heights[size as usize]
+    }
+    /// Per-item gap within a compact group.
+    pub const fn item_gap(&self) -> u16 {
+        self.spaces[1]
+    }
+    /// Leading indent for each nested branch.
+    pub const fn indent(&self) -> u16 {
+        self.spaces[3]
+    }
+}
+
 /// Box decoration shared across widgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -204,6 +219,21 @@ impl Default for Decoration {
         }
     }
 }
+impl Decoration {
+    /// Radius for buttons and selectable rows.
+    pub const fn control_radius(&self) -> u16 {
+        self.radii[1]
+    }
+    /// Radius for menus.
+    pub const fn menu_radius(&self) -> u16 {
+        self.radii[2]
+    }
+    /// Radius for pill-shaped badges.
+    pub const fn pill_radius(&self) -> u16 {
+        self.radii[4]
+    }
+}
+
 /// Activation feedback.
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -390,6 +420,14 @@ enum Entry<T> {
     Value(T),
     Factory(Box<Factory<T>>),
 }
+impl<T: Clone> Entry<T> {
+    fn resolve(&self, ctx: StyleContext<'_>) -> Cow<'_, T> {
+        match self {
+            Self::Value(t) => Cow::Borrowed(t),
+            Self::Factory(f) => Cow::Owned(f(ctx)),
+        }
+    }
+}
 type Styles = BTreeMap<TypeId, Arc<dyn Any + Send + Sync>>;
 
 /// Resolved design settings. Cloning a theme shares its settings.
@@ -525,6 +563,36 @@ impl Theme {
     ) -> Self {
         self.insert(Entry::Factory(Box::new(f)))
     }
+    /// Edit the inherited value, retaining any state-dependent style factory.
+    /// Static edits run once. Dynamic edits run on the factory result in registration order.
+    #[must_use]
+    pub fn edit_style<T: Default + Clone + Send + Sync + 'static>(
+        self,
+        edit: impl Fn(&mut T) + Send + Sync + 'static,
+    ) -> Self {
+        let entry = self
+            .styles
+            .as_ref()
+            .and_then(|s| s.get(&TypeId::of::<T>()))
+            .cloned()
+            .and_then(|value| value.downcast::<Entry<T>>().ok());
+        let mut value = match entry {
+            Some(entry) => match entry.as_ref() {
+                Entry::Value(t) => t.clone(),
+                Entry::Factory(_) => {
+                    return self.with_style_fn(move |ctx| {
+                        let mut value = entry.resolve(ctx).into_owned();
+                        edit(&mut value);
+                        value
+                    });
+                }
+            },
+            None => T::default(),
+        };
+        edit(&mut value);
+        self.with_style(value)
+    }
+
     fn insert<T: Send + Sync + 'static>(mut self, entry: Entry<T>) -> Self {
         Arc::make_mut(self.data_mut().styles.get_or_insert_with(Arc::default))
             .insert(TypeId::of::<T>(), Arc::new(entry));
@@ -542,12 +610,11 @@ impl Theme {
             .and_then(|styles| styles.get(&TypeId::of::<T>()))
             .and_then(|e| e.downcast_ref::<Entry<T>>())
         {
-            Some(Entry::Value(t)) => Cow::Borrowed(t),
-            Some(Entry::Factory(f)) => Cow::Owned(f(StyleContext {
+            Some(entry) => entry.resolve(StyleContext {
                 theme: self,
                 control,
                 primary,
-            })),
+            }),
             None => Cow::Owned(T::default()),
         }
     }

@@ -81,6 +81,7 @@ pub struct Session {
     publication: u64,
     /// Last published canvas focus and modal stack, retained while a child is open.
     navigation: Option<Box<FocusState>>,
+    locals: forma_model::LocalState,
     /// Retained scroll offsets and anchors keyed by viewport path.
     pub(crate) viewports: Viewports,
     retention: Option<usize>,
@@ -126,7 +127,8 @@ impl Session {
         self.same_panels(other) && self.same_local_view(other)
     }
     pub(crate) fn same_local_view(&self, other: &Self) -> bool {
-        self.viewports == other.viewports
+        self.locals == other.locals
+            && self.viewports == other.viewports
             && self.pending_focus == other.pending_focus
             && self.animation_requests == other.animation_requests
     }
@@ -180,6 +182,14 @@ impl Session {
         }
         nav.memory.clone_from(memory);
     }
+    /// Include alternate control states when compiling a pack.
+    pub fn discover_locals(&mut self) {
+        self.locals.discover();
+    }
+    /// Inspect the drafts owned by this mount.
+    pub fn locals(&self) -> &forma_model::LocalState {
+        &self.locals
+    }
     /// Inspect published positions.
     pub fn viewports(&self) -> &Viewports {
         &self.viewports
@@ -219,6 +229,80 @@ impl Session {
             through: self.request_sequence,
         }
     }
+    /// Publish a screen and release drafts of unmounted or disabled controls.
+    ///
+    /// A late frame must not discard a more recent open request.
+    pub fn publish_screen<A>(
+        &mut self,
+        sample: SessionSample,
+        frame: &CanvasFrame<A>,
+        focus: Option<&str>,
+    ) -> bool {
+        if !self.publish(sample, frame.declared_scroll_regions(), focus) {
+            return false;
+        }
+        if sample.through == self.request_sequence && !self.locals.is_empty() {
+            let boxes = frame.layout_boxes();
+            self.locals.retain(|key| {
+                frame
+                    .locals
+                    .as_deref()
+                    .filter(|_| boxes.iter().any(|b| b.key == key))
+            });
+        }
+        true
+    }
+
+    /// Publish all panels of one scene together so one panel cannot retire another's drafts.
+    pub fn publish_panels<'a, A: 'a>(
+        &mut self,
+        sample: SessionSample,
+        panels: impl IntoIterator<Item = &'a forma_render::WorldPanelFrame<A>, IntoIter: Clone>,
+    ) -> bool {
+        let panels = panels.into_iter();
+        let regions: Vec<_> = panels
+            .clone()
+            .flat_map(|p| p.declared_scroll_regions().iter().cloned())
+            .collect();
+        if !self.publish(sample, &regions, None) {
+            return false;
+        }
+        if sample.through == self.request_sequence {
+            self.locals.retain(|key| {
+                panels.clone().find_map(|frame| {
+                    let declaration = frame.locals.as_deref()?;
+                    frame
+                        .layout_boxes()
+                        .iter()
+                        .any(|b| b.key == key)
+                        .then_some(declaration)
+                })
+            });
+        }
+        true
+    }
+
+    /// Publish a live native dialog and retire unmounted local controls.
+    pub fn publish_dialog<A>(
+        &mut self,
+        sample: SessionSample,
+        frame: &forma_render::NativeDialogFrame<A>,
+    ) -> bool {
+        if !self.publish(sample, &[], None) {
+            return false;
+        }
+        if sample.through == self.request_sequence && !self.locals.is_empty() {
+            let boxes = frame.layout_boxes();
+            self.locals.retain(|key| {
+                frame
+                    .locals
+                    .as_deref()
+                    .filter(|_| boxes.iter().any(|b| b.key == key))
+            });
+        }
+        true
+    }
+
     /// Commit the requests covered by one successfully published declaration.
     /// Later requests stay pending. Returns false without changing state if the
     /// sample belongs to another session or has already been superseded.
@@ -393,6 +477,12 @@ impl Session {
     fn apply_to<'a, M>(response: Response<M>, write: impl FnOnce() -> &'a mut Self) -> Option<M> {
         match response {
             Response::Message(message) => Some(message),
+            Response::Local(change, message) => {
+                let session = write();
+                session.request_sequence = session.request_sequence.saturating_add(1);
+                session.locals.apply(change);
+                message
+            }
             Response::Scroll {
                 viewport,
                 position,

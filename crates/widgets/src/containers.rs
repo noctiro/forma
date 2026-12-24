@@ -1,4 +1,5 @@
 //! Layout, themed panels, modal scopes and scrolling.
+use crate::design::{Design, Standard, Ui};
 use forma_model::{Align, Axis, Color, Gap, Layout, Role, ScrollAxis, Size, View, ZLayer};
 
 fn container<'a, M: 'static>(
@@ -97,7 +98,8 @@ pub(crate) fn surface<'a, M: 'static>(content: View<'a, M>, kind: Surface) -> Vi
             }
             Surface::Tooltip => {
                 style.padding = Insets::xy(6, 5);
-                style.appearance.corners = forma_model::Corners::uniform(theme.decoration.radii[1]);
+                style.appearance.corners =
+                    forma_model::Corners::uniform(theme.decoration.control_radius());
                 style.appearance.background = Some(forma_model::Background::solid(
                     theme.color(Color::SurfaceRaised),
                 ));
@@ -110,6 +112,15 @@ pub(crate) fn surface<'a, M: 'static>(content: View<'a, M>, kind: Surface) -> Vi
                     style.padding = Insets::xy(10, 6);
                     settings!(ToastStyle)
                 } else {
+                    let (bg, ink) = match ctx.control.tone {
+                        forma_model::Tone::Neutral => (Color::Control, Color::Text),
+                        forma_model::Tone::Danger => (Color::Error, Color::OnError),
+                        forma_model::Tone::Warning => (Color::Warning, Color::OnWarning),
+                        forma_model::Tone::Success => (Color::Success, Color::OnSuccess),
+                    };
+                    style.appearance.background =
+                        Some(forma_model::Background::solid(theme.color(bg)));
+                    fg = ink.into();
                     settings!(AlertStyle)
                 }
             }
@@ -118,13 +129,14 @@ pub(crate) fn surface<'a, M: 'static>(content: View<'a, M>, kind: Surface) -> Vi
                 style = theme.surface(Color::Accent);
                 fg = Color::OnAccent.into();
                 style.padding = Insets::xy(6, 2);
-                style.appearance.corners = forma_model::Corners::uniform(theme.decoration.radii[4]);
+                style.appearance.corners =
+                    forma_model::Corners::uniform(theme.decoration.pill_radius());
                 style.align = Align::Center;
                 style.justify = Align::Center;
                 settings!(BadgeStyle)
             }
         };
-        let child = if !matches!(kind, Surface::Badge) && !body.has_foreground() {
+        let child = if !matches!(kind, Surface::Badge | Surface::Alert) && !body.has_foreground() {
             ctx.child(0, content)?
         } else {
             let mut context = body.label_context(ctx, fg);
@@ -211,6 +223,37 @@ fn track<'a, M: 'static>(
             TrackKind::Indicator => track,
         })
     })
+}
+
+/// A titled modal with supporting content and application-supplied actions.
+/// Mark the preferred action with [`View::primary`] and bind cancellation with
+/// [`View::on_page_shortcut`]. Use [`modal`] for completely custom content.
+pub fn dialog<'a, M: 'static>(
+    title: impl Into<View<'a, M>>,
+    message: impl Into<View<'a, M>>,
+    actions: impl IntoIterator<Item = View<'a, M>> + 'a,
+) -> View<'a, M> {
+    design_dialog(
+        Ui::<Standard>::default(),
+        title.into(),
+        message.into(),
+        actions,
+    )
+}
+
+pub(crate) fn design_dialog<'a, M: 'static>(
+    ui: Ui<impl Design>,
+    title: View<'a, M>,
+    message: View<'a, M>,
+    actions: impl IntoIterator<Item = View<'a, M>> + 'a,
+) -> View<'a, M> {
+    let body = column([
+        title.title(),
+        message.foreground(Color::Muted),
+        flow(actions).justify(Align::End).gap(8),
+    ])
+    .gap(16);
+    ui.modal(ui.panel(body).padding(24).width(320))
 }
 
 /// Constrain focus and input to the supplied content.

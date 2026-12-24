@@ -28,7 +28,7 @@ Inside an example or a [preview project](first-project.md), run `cargo run -- pr
 
 In **Views**, select a screen. Click a control or press **Tab** to enter the screen, use the arrow keys to move focus and press **Space** to activate a control. Use **Left** and **Right** to adjust a focused slider. Its current value and limits appear in the inspector.
 
-The canvas exposes one spatial toolbar. Switches and checkboxes report their checked state. Toggle buttons and radio choices report a pressed state from `checked`, while page tabs use `selected`. A selected menu command reports itself as the current item. These states remain independent of transient press feedback.
+The canvas exposes one spatial toolbar. Switches and checkboxes report their checked state. Toggle buttons and radio choices report a pressed state from `checked`, while page tabs use `selected`. A picker button reports its expanded state. A selected menu command reports itself as the current item. Escape dismisses an open picker and restores focus to the button. These states remain independent of transient press feedback.
 
 | Question | Where to look |
 | --- | --- |
@@ -39,7 +39,7 @@ The canvas exposes one spatial toolbar. Switches and checkboxes report their che
 
 **Workbench theme** and **High contrast** affect the surrounding tools. The program controls the canvas theme. **Reduce motion** settles transitions, selects the first sprite frame and uses static drawing materials. Application timers continue to run. Custom views see the resolved motion setting during composition, including resource discovery. Screen effect selection runs when a screen snapshot is published.
 
-Use **Backdrop** to check transparency against different backgrounds. The workbench places the selected backdrop behind the canvas. It adds no pixels to the program's drawing, resource pack or Component JSON. With [screen effects](post-effects.md) enabled, WebGL2 processes this layer separately from the HUD. **Depth test** adds moving scenery with synthetic depth. Pause and step to inspect a frame. Static backdrops supply far depth. The [Liquid Glass menu](../examples/liquid-glass/README.md) shows how a transparent screen looks over each backdrop.
+Use **Backdrop** to check transparency against different backgrounds. The workbench places the selected backdrop behind the canvas. It adds no pixels to the program's drawing, resource pack or Component JSON. With [screen effects](post-effects.md) enabled, WebGL2 processes this layer separately from the HUD. **Depth test** adds moving scenery with synthetic depth. Pause and step to inspect a frame. Static backdrops supply far depth. The [Liquid Glass gallery](../examples/design/README.md#liquid-glass) shows how a transparent screen looks over each backdrop.
 
 ### Inspect the surface type
 
@@ -88,7 +88,7 @@ Try **Icon editor** in the Demo. Move from a button onto the drawing grid, then 
 
 ## Preview multiple players
 
-Run `cargo run -p forma-themes -- preview`. Select **Change theme** for one player, hover over the button and switch players. Each player keeps an independent theme choice in the shared model. The day preset loads a texture used only during hover.
+Run `cargo run -p forma-design -- preview`. Select **Daylight**, hover over **Secondary** and switch players. Each player keeps an independent design choice. Daylight uses a custom button texture on hover.
 
 Live tabs share one simulation. Opening another tab joins the current page. Player changes, pause and manual steps are visible in every tab. Background, zoom, viewport and raster inspection remain local. The server stops the clock while all tabs are hidden. Offline files run an independent simulation in each tab.
 
@@ -170,8 +170,7 @@ To build one example, append its directory name, such as `cargo xtask dist demo`
 | --- | --- |
 | `forma.zip` | Enable the resource pack in Minecraft. |
 | `libforma_demo.so` (Linux) | [Install the Demo plugin](../examples/demo/README.md#install-on-pumpkin). |
-| `libforma_material.so` (Linux) | Open the [Material menu](../examples/material/README.md) with `/materialmenu`. |
-| `libforma_liquid_glass.so` (Linux) | Open the [Liquid Glass menu](../examples/liquid-glass/README.md) with `/glassmenu`. |
+| `libforma_design.so` (Linux) | Open [Design](../examples/design/README.md) with `/design` and select a design at the top of the gallery. |
 | `index.html` | Open the interactive preview in a browser. |
 
 To test the exported resources in native Rust sessions, run `cargo xtask parity`. This writes HTML under `target/parity/<name>/` and leaves `dist/` untouched.

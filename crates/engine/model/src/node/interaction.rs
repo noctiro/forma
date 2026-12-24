@@ -59,6 +59,8 @@ impl<A> Node<A> {
             key: self.key,
             role: self.role,
             theme_source: self.theme_source,
+            locals: self.locals,
+            design: self.design,
             skin: self.skin,
             state: self.state,
             style: self.style,

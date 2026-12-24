@@ -80,6 +80,15 @@ pub trait Scenario: Clone {
     fn resolve_all(&self) -> Result<Vec<Sample<Self::Action>>, EngineError> {
         self.resolve().map(|sample| vec![sample])
     }
+    /// Resolve a declared draft without activating any input bindings.
+    /// # Errors
+    /// Propagates errors from the expanded declaration.
+    fn local(
+        &self,
+        _change: forma_model::LocalChange,
+    ) -> Result<Vec<Sample<Self::Action>>, EngineError> {
+        Ok(Vec::new())
+    }
     /// Set a vertical viewport offset for the next resolution.
     fn scroll(&mut self, key: forma_model::NodeId, offset: u64);
 }
@@ -106,29 +115,38 @@ fn walk<S: Scenario>(
 ) -> Result<(), EngineError> {
     let mut matched = within.is_none();
     for sample in state.resolve_all()? {
-        let (Sample::Canvas(view) | Sample::WorldPanel(_, view)) = &sample else {
-            visit(sample)?;
-            continue;
-        };
-        if within.is_none() {
-            missing.retain(|key| {
-                !find(view.tree(), key)
-                    .is_some_and(|n| matches!(n.style.overflow, forma_model::Overflow::Scroll(_)))
-            });
-        }
         let mut documents = Vec::new();
-        if let Some(key) = within {
-            let Some(list) = find(view.tree(), key) else {
-                continue;
-            };
-            matched = true;
-            for child in &list.children {
-                windows(child, &mut documents);
+        let locals = match &sample {
+            Sample::Canvas(view) | Sample::WorldPanel(_, view) => {
+                if let Some(key) = within {
+                    let Some(list) = find(view.tree(), key) else {
+                        continue;
+                    };
+                    matched = true;
+                    for child in &list.children {
+                        windows(child, &mut documents);
+                    }
+                } else {
+                    missing.retain(|key| {
+                        !find(view.tree(), key).is_some_and(|n| {
+                            matches!(n.style.overflow, forma_model::Overflow::Scroll(_))
+                        })
+                    });
+                    windows(view.tree(), &mut documents);
+                }
+                view.tree().locals.clone()
             }
-        } else {
-            windows(view.tree(), &mut documents);
-        }
+            Sample::NativeDialog(dialog) => dialog.root().locals.clone(),
+            Sample::NativeForm(_) => None,
+        };
+        // Resolve each declared alternative once. Following declarations in an
+        // alternative recursively would multiply independent controls' states.
         visit(sample)?;
+        for change in locals.iter().flat_map(|d| &d.samples) {
+            for open in state.local(change.clone())? {
+                visit(open)?;
+            }
+        }
         for doc in documents {
             let mut next = state.clone();
             let mut window = |offset| {

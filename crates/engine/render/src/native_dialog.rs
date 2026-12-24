@@ -67,6 +67,10 @@ impl<Action> NativeDialogSpec<Action> {
     pub fn profile(&self) -> Profile {
         self.profile
     }
+    /// Inspect the declaration before projection.
+    pub fn root(&self) -> &Node<Action> {
+        &self.root
+    }
     /// Borrow the declaration for editing before projection.
     pub fn root_mut(&mut self) -> &mut Node<Action> {
         &mut self.root
@@ -102,6 +106,7 @@ fn project<A>(
         forma_model::NativeDialogMode::Live { exit } => Some(exit),
     };
     let mut root = root.into();
+    let locals = root.tree().locals.clone();
     if exit.is_none() {
         root.tree().check_images(engine.pixels)?;
         root.tree_mut().freeze_images();
@@ -124,6 +129,7 @@ fn project<A>(
         .filter_map(|source| source.id)
         .collect();
     Ok(DialogScene {
+        locals,
         projection,
         actions,
         moving,
@@ -136,6 +142,7 @@ impl<Action> From<Node<Action>> for NativeDialogSpec<Action> {
     }
 }
 struct DialogScene<Action> {
+    locals: Option<Arc<forma_model::LocalDeclaration>>,
     projection: Projection,
     actions: Bindings<Action>,
     moving: Vec<TargetId>,
@@ -145,6 +152,8 @@ struct DialogScene<Action> {
 /// A prepared native dialog with a drawing stream and clickable tiles.
 #[derive(Debug, Clone)]
 pub struct NativeDialogFrame<Action> {
+    #[doc(hidden)]
+    pub locals: Option<Arc<forma_model::LocalDeclaration>>,
     exit: Option<TargetId>,
     plan: Option<flat::DialogPlan>,
     profile: Profile,
@@ -313,6 +322,7 @@ impl<Action> NativeDialogFrame<Action> {
             .map(|hit| hit.id);
         let retained = exit.is_some() && plan.scene.is_some();
         Ok(Self {
+            locals: scene.locals,
             profile,
             stream,
             hotspots,

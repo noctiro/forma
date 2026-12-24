@@ -47,6 +47,8 @@ impl AsRef<GlyphStream> for WorldPlane {
 /// A planar surface. It carries geometry for server-side picking, without dialog hotspots.
 #[derive(Clone, Debug)]
 pub struct WorldPanelFrame<A> {
+    #[doc(hidden)]
+    pub locals: Option<Arc<forma_model::LocalDeclaration>>,
     profile: Profile,
     /// Palette used for the panel focus indicator.
     pub cursor_palette: forma_model::CursorPalette,
@@ -76,6 +78,8 @@ impl<A> WorldPanelFrame<A> {
         if atlas.is_sealed() {
             return Self::render(engine, atlas.index(), profile, view);
         }
+        let view = view.into();
+        let locals = view.tree().locals.clone();
         let (mut scene, actions) = flat::project(
             &engine
                 .with_resources(atlas.index().layers(), atlas.index().native_fonts())
@@ -96,7 +100,7 @@ impl<A> WorldPanelFrame<A> {
             }
             let planes = forma_font_compiler::compile_world(atlas, scene.static_prefix())?;
             let plan = flat::compile_layers(atlas, &mut scene, FlatMetrics::World)?;
-            Self::finish(atlas.index(), scene, actions, planes, plan)
+            Self::finish(atlas.index(), scene, actions, planes, plan, locals)
         })
     }
     /// Render a panel using the supplied packaged glyph index.
@@ -110,6 +114,8 @@ impl<A> WorldPanelFrame<A> {
         profile: Profile,
         view: impl Into<forma_model::Resolved<A>>,
     ) -> Result<Self, EngineError> {
+        let view = view.into();
+        let locals = view.tree().locals.clone();
         let (mut scene, actions) = flat::project(
             &engine
                 .with_resources(index.layers(), index.native_fonts())
@@ -121,7 +127,7 @@ impl<A> WorldPanelFrame<A> {
         )?;
         let planes = forma_font_compiler::render_world(index, scene.static_prefix())?;
         let plan = flat::render_layers(index, &mut scene, FlatMetrics::World)?;
-        Self::finish(index, scene, actions, planes, plan)
+        Self::finish(index, scene, actions, planes, plan, locals)
     }
     fn finish(
         index: &GlyphIndex,
@@ -129,6 +135,7 @@ impl<A> WorldPanelFrame<A> {
         actions: Bindings<A>,
         planes: Vec<forma_font_compiler::WorldRow>,
         mut plan: Option<RenderPlan>,
+        locals: Option<Arc<forma_model::LocalDeclaration>>,
     ) -> Result<Self, EngineError> {
         let profile = scene.layout.profile;
         // Every depth and both kinds of ink draw from a single panel budget.
@@ -178,6 +185,7 @@ impl<A> WorldPanelFrame<A> {
             Ok((displays, static_count))
         })?;
         Ok(Self {
+            locals,
             profile,
             hovered_tooltip: None,
             interaction: Default::default(),

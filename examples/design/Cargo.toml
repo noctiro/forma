@@ -1,0 +1,49 @@
+[package]
+name = "forma-design"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors = ["Forma"]
+description = "Interactive component gallery for Forma design systems"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["build"]
+plugin = [
+    "dep:forma-pumpkin",
+    "dep:pumpkin",
+    "dep:pumpkin-api-macros",
+    "dep:pumpkin-util",
+    "dep:tokio",
+]
+build = ["dep:forma-tools", "forma/preview-build"]
+
+[dependencies]
+forma.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+forma-pumpkin = { workspace = true, optional = true }
+pumpkin = { workspace = true, optional = true }
+pumpkin-api-macros = { workspace = true, optional = true }
+pumpkin-util = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+forma-tools = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+forma = { workspace = true, features = ["preview-wasm"] }
+wasm-bindgen.workspace = true
+
+[[bin]]
+name = "forma-design"
+required-features = ["build"]

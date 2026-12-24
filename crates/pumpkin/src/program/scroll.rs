@@ -1,6 +1,6 @@
 //! A wheel gesture is one admission decision, including any retained ancestor.
 use super::{Binding, Error, EventContext, Input, Program, ProgramMount, Session, Store, lock};
-use forma_model::{Response, ScrollInput};
+use forma_model::ScrollInput;
 use forma_runtime::{Effects, UpdateContext};
 use std::sync::Arc;
 
@@ -24,26 +24,22 @@ impl<M: 'static, E> ScrollBatch<M, E> {
             let input = Input::Scroll(movement);
             let binding = bindings.get(index).ok_or(Error::Expired)?;
             let response = binding.dispatch_in(&input, self.session.viewports(), self.session.id());
-            match response {
-                Response::Message(message) if allow(&input, &message) => {
-                    let update =
-                        next.as_ref()
-                            .unwrap_or(base)
-                            .stage(program, message, context.clone())?;
-                    if let Some(store) = update.store {
-                        next = Some(store);
-                    }
-                    let navigate = update.effects.navigates();
-                    if !update.effects.as_slice().is_empty() {
-                        self.commands.push((movement, update.effects));
-                    }
-                    if navigate {
-                        break;
-                    }
+            if let Some(message) = Session::apply_shared(&mut self.session, response)
+                && allow(&input, &message)
+            {
+                let update =
+                    next.as_ref()
+                        .unwrap_or(base)
+                        .stage(program, message, context.clone())?;
+                if let Some(store) = update.store {
+                    next = Some(store);
                 }
-                Response::Ignored | Response::Message(_) => {}
-                local => {
-                    Session::apply_shared(&mut self.session, local);
+                let navigate = update.effects.navigates();
+                if !update.effects.as_slice().is_empty() {
+                    self.commands.push((movement, update.effects));
+                }
+                if navigate {
+                    break;
                 }
             }
         }
@@ -129,7 +125,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
 #[cfg(test)]
 mod tests {
     use super::*;
-    use forma_model::{NodeId, ScrollPosition};
+    use forma_model::{NodeId, Response, ScrollPosition};
     use forma_runtime::{Command, ConnectionId, MountId, PlayerId, UpdateSource, Viewer};
     use std::time::Duration;
 

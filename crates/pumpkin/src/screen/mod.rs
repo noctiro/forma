@@ -94,6 +94,7 @@ impl<Action> ActiveScreen<Action> {
         entering: bool,
     ) {
         if !session.has_pending_requests()
+            && session.locals().is_empty()
             && session.diagnostics().is_empty()
             && !(entering && session.navigation().is_some())
             && session.viewports().is_empty()
@@ -110,7 +111,7 @@ impl<Action> ActiveScreen<Action> {
             .focus
             .and_then(|id| self.frame.target(id))
             .map(|h| h.area.key.as_str());
-        Arc::make_mut(session).publish(sample, self.frame.declared_scroll_regions(), key);
+        Arc::make_mut(session).publish_screen(sample, &self.frame, key);
     }
     pub(crate) fn remember(&self, session: &mut forma_runtime::Session) {
         for (_, r) in self.frame.scroll_regions() {

@@ -330,4 +330,4 @@ In Minecraft, run `/forma demo vectors` to open the screen, then choose **Shapes
 
 Register namespaced client files with `PackAssets::insert` and attach them with `Project::pack_assets`. File names are relative to `assets/<namespace>/`. The client archive and its hash include these bytes. The runtime glyph index stays independent. Lower-level pack builders can use `PreparedPack::with_assets`.
 
-A screen can apply [ordered post effects](post-effects.md) to the scene behind the HUD. Declare effects directly on `ScreenSpec`. The workbench collects them for packaging and preview. Standalone Pumpkin pages select resource IDs on `ScreenPage`. The [Liquid Glass example](../examples/liquid-glass/README.md) shares its pane geometry between the view and shader.
+A screen can apply [ordered post effects](post-effects.md) to the scene behind the HUD. Declare effects directly on `ScreenSpec`. The workbench collects them for packaging and preview. Standalone Pumpkin pages select resource IDs on `ScreenPage`. The [Liquid Glass example](../examples/design/README.md#liquid-glass) shares its pane geometry between the view and shader.

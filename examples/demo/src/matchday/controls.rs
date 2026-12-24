@@ -3,12 +3,12 @@
 use super::{Action, Change, Score, TEAMS, font, points};
 use crate::art;
 use crate::msg;
+use forma::design::{Design, Standard, Ui};
 use forma::model::{
     Align, Capabilities, Color, EngineError, Insets, Layout, Node, Rect, SoundCue, TextAlign,
     TextSpan, Theme, Typography, View, Viewports,
 };
 use forma::theme::ButtonStyle;
-use forma::widgets::button;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Scope {
@@ -24,26 +24,37 @@ pub(super) fn shared_theme() -> Theme {
     )
 }
 
-fn control(key: &str, caption: &'static str, action: Action, size: u16) -> View<'static, Action> {
-    button(caption)
+fn control(
+    ui: Ui<impl Design>,
+    key: &str,
+    caption: &'static str,
+    action: Action,
+    size: u16,
+) -> View<'static, Action> {
+    ui.button(caption, action)
         .key(key)
         .typography(font(size))
         .customize::<ButtonStyle>(|style| {
             style.radius = Some(12);
             style.padding = Some(Insets::ZERO);
         })
-        .on_press(action)
         .sound(SoundCue::UI_BUTTON_CLICK)
 }
 
-fn edit(score: Score, key: &str, caption: &'static str, change: Change) -> View<'static, Action> {
+fn edit(
+    ui: Ui<impl Design>,
+    score: Score,
+    key: &str,
+    caption: &'static str,
+    change: Change,
+) -> View<'static, Action> {
     let mut next = score;
     next.apply(change);
     let size = if change == Change::Reset { 16 } else { 24 };
-    control(key, caption, Action::Update(change), size).enabled(next != score)
+    control(ui, key, caption, Action::Update(change), size).enabled(next != score)
 }
 
-pub(super) fn view(score: Score, scope: Scope) -> View<'static, Action> {
+pub(super) fn view(ui: Ui<impl Design>, score: Score, scope: Scope) -> View<'static, Action> {
     View::compose(move |ctx| {
         let surface = ctx.theme.color(Color::Surface);
         let text = ctx.theme.color(Color::Text);
@@ -122,7 +133,7 @@ pub(super) fn view(score: Score, scope: Scope) -> View<'static, Action> {
                 .child(
                     ctx.child(
                         2 * i,
-                        edit(score, &format!("{key}-minus"), "−", minus)
+                        edit(ui, score, &format!("{key}-minus"), "−", minus)
                             .label(format!("{name} −1"))
                             .size(48, 48)
                             .at(22, 64),
@@ -131,7 +142,7 @@ pub(super) fn view(score: Score, scope: Scope) -> View<'static, Action> {
                 .child(
                     ctx.child(
                         2 * i + 1,
-                        edit(score, &format!("{key}-plus"), "+", plus)
+                        edit(ui, score, &format!("{key}-plus"), "+", plus)
                             .label(format!("{name} +1"))
                             .size(48, 48)
                             .at(190, 64),
@@ -140,6 +151,7 @@ pub(super) fn view(score: Score, scope: Scope) -> View<'static, Action> {
             cards = cards.child(team.at(i as i16 * 272, 84));
         }
         let reset = edit(
+            ui,
             score,
             "reset",
             ctx.i18n.text(msg::reset_score()),
@@ -147,7 +159,7 @@ pub(super) fn view(score: Score, scope: Scope) -> View<'static, Action> {
         )
         .size(260, 48)
         .at(0, 240);
-        let done = control("done", ctx.i18n.text(msg::done()), Action::Close, 16)
+        let done = control(ui, "done", ctx.i18n.text(msg::done()), Action::Close, 16)
             .primary()
             .size(260, 48)
             .at(272, 240);
@@ -168,7 +180,7 @@ pub(crate) fn detail(
     theme: &Theme,
     locale: forma::i18n::Localizer,
 ) -> Result<Node<Action>, EngineError> {
-    view(score, scope)
+    view(Ui::<Standard>::default(), score, scope)
         .localized(locale)
         .compose_for(theme, &Viewports::new(), Capabilities::SCREEN)?
         .try_map_actions(|binding| {

@@ -41,38 +41,32 @@ fn update(party: &mut Model<'_, Party>, action: Action, _: UpdateContext) -> Eff
     Effects::none()
 }
 
-fn panel_view(party: &Party) -> View<'_, Action> {
+fn panel_view(ui: Ui<impl Design>, party: &Party) -> View<'_, Action> {
     let controls = column([
         text(strings::party()).title(),
         text(strings::welcome(&party.name)),
         text(strings::members(party.count)).height(32),
         row([
-            button(strings::remove())
+            ui.button(strings::remove(), Action::Remove)
                 .width(158)
-                .enabled(party.count > 0)
-                .on_press(Action::Remove),
-            button(strings::add())
-                .width(158)
-                .primary()
-                .on_press(Action::Add),
+                .enabled(party.count > 0),
+            ui.button(strings::add(), Action::Add).width(158).primary(),
         ])
         .gap(12),
-        switch(strings::public(), party.public, Action::Public).height(36),
+        ui.switch(strings::public(), party.public, Action::Public)
+            .height(36),
         row([
-            button(strings::english())
-                .width(100)
-                .on_press(Action::Language(Some("en-US"))),
-            button(strings::arabic())
-                .width(100)
-                .on_press(Action::Language(Some("ar-EG"))),
-            button(strings::follow())
-                .width(112)
-                .on_press(Action::Language(None)),
+            ui.button(strings::english(), Action::Language(Some("en-US")))
+                .width(100),
+            ui.button(strings::arabic(), Action::Language(Some("ar-EG")))
+                .width(100),
+            ui.button(strings::follow(), Action::Language(None))
+                .width(112),
         ])
         .gap(8),
     ])
     .gap(14);
-    stack([card(controls).padding(24).width(376)])
+    stack([ui.card(controls).padding(24).width(376)])
         .align(Align::Center)
         .justify(Align::Center)
 }
@@ -89,19 +83,21 @@ pub fn workbench() -> Result<Workbench, EngineError> {
     };
     let mut app = Program::with_model(move || party(3), update)
         .localization(&strings::CATALOG)
-        .screen("party", panel_view)
-        .world("board", |model| {
-            world::panel_with(
-                column([
-                    text(strings::party()).title(),
-                    text(strings::members(model.count)).height(32),
-                    button(strings::add()).on_press(Action::Add).size(128, 36),
-                ])
-                .align(Align::Center)
-                .gap(8)
-                .padding(12),
-                world::PanelOptions::new().resolution([320, 144]),
-            )
+        .design(design::standard(Theme::dark()), |app, ui| {
+            app.screen("party", move |s| panel_view(ui, s))
+                .world("board", move |model| {
+                    world::panel_with(
+                        column([
+                            text(strings::party()).title(),
+                            text(strings::members(model.count)).height(32),
+                            ui.button(strings::add(), Action::Add).size(128, 36),
+                        ])
+                        .align(Align::Center)
+                        .gap(8)
+                        .padding(12),
+                        world::PanelOptions::new().resolution([320, 144]),
+                    )
+                })
         })
         .native_form_localized(
             "settings",

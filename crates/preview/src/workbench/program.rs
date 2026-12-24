@@ -535,7 +535,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> Mount<S, M
                             theme,
                         )],
                         now,
-                        |_| surface.world_view(state.model()),
+                        |_| surface.world_view_for(state.model(), theme),
                     )?;
                 } else {
                     mount.present_in(
@@ -747,6 +747,9 @@ impl Workbench {
         let external: Arc<External<E>> = Arc::new(external);
         let program = Arc::new(program);
         let mut workbench = Self::new(title).players(2);
+        for &hook in program.resource_hooks() {
+            workbench = workbench.configure_atlas(hook);
+        }
         workbench.registry_mut().catalog = program.catalog();
         let appearance = Arc::clone(&program);
         workbench.registry_mut().observer_theme = Some(Arc::new(move |s| {

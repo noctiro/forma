@@ -139,7 +139,7 @@ impl<A: PreviewApp> PreviewSession<A> {
                     .and_then(|id| frame.target(id))
                     .map(|h| h.area.key.as_str());
                 if let Some(sample) = sample {
-                    session.publish(sample, frame.declared_scroll_regions(), key);
+                    session.publish_screen(sample, frame, key);
                 } else {
                     for (_, region) in frame.scroll_regions() {
                         session.remember_retained(region);
@@ -149,12 +149,7 @@ impl<A: PreviewApp> PreviewSession<A> {
             }
             Some(PreviewSurface::World(world)) => {
                 if let Some(sample) = sample {
-                    let regions: Vec<_> = world
-                        .panels
-                        .iter()
-                        .flat_map(|(_, frame)| frame.declared_scroll_regions().iter().cloned())
-                        .collect();
-                    session.publish(sample, &regions, None);
+                    session.publish_panels(sample, world.panels.iter().map(|(_, frame)| frame));
                 } else {
                     for (_, frame) in &world.panels {
                         for (_, region) in frame.scroll_regions() {
@@ -165,7 +160,7 @@ impl<A: PreviewApp> PreviewSession<A> {
             }
             Some(PreviewSurface::NativeDialog(frame)) if frame.exit().is_some() => {
                 if let Some(sample) = sample {
-                    session.publish(sample, &[], None);
+                    session.publish_dialog(sample, frame);
                 }
             }
             _ => {}

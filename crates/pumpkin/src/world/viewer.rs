@@ -410,12 +410,13 @@ fn published(
     frame: &WorldPanelFrame<usize>,
     sample: forma_runtime::SessionSample,
 ) {
-    if session.has_pending_requests()
+    if !session.locals().is_empty()
+        || session.has_pending_requests()
         || !session.diagnostics().is_empty()
         || !session.viewports().is_empty()
         || !frame.declared_scroll_regions().is_empty()
     {
-        Arc::make_mut(session).publish(sample, frame.declared_scroll_regions(), None);
+        Arc::make_mut(session).publish_panels(sample, std::iter::once(frame));
     }
 }
 

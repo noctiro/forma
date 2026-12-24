@@ -434,6 +434,7 @@ impl From<TextSpan> for RichText {
 }
 
 /// Plain text, rich text, or a deferred catalog message accepted by a widget.
+#[derive(Clone, Debug)]
 pub enum Label<'a> {
     /// Content supplied directly by the caller.
     Text(RichText),

@@ -482,3 +482,44 @@ fn full_slider_feedback_reaches_the_visible_fill_without_replacing_custom_artwor
         .unwrap();
     assert!(view.tree().children[0].children[0].skin.is_none());
 }
+
+#[test]
+fn picker_handles_empty_and_missing_options_and_local_presentation() {
+    let theme = Theme::light();
+    let ui = design::Ui::<design::Standard>::default();
+    let empty = picker::menu(
+        ui,
+        design::Picker::new(std::iter::empty::<(u8, &str)>(), 0, |key| key),
+    )
+    .resolve(&theme)
+    .unwrap();
+    assert!(!empty.tree().state.interactive());
+    assert!(empty.tree().action.is_none());
+
+    let options = || {
+        design::Picker::new([("one/two", "First"), ("@", "Second")], "missing", |key| {
+            key
+        })
+    };
+    let missing = picker::menu(ui, options()).resolve(&theme).unwrap();
+    assert_eq!(missing.tree().label.as_deref(), Some("—"));
+    assert!(missing.tree().action.is_some());
+    let group = picker::segmented(ui, options())
+        .customize::<styles::SegmentedControlStyle>(|style| style.inset = Some(6))
+        .key("choice")
+        .resolve(&theme)
+        .unwrap();
+    assert_eq!(group.tree().role, Role::RadioGroup);
+    assert_eq!(group.tree().style.padding, forma_model::Insets::all(6));
+    assert_eq!(group.tree().children.len(), 2);
+    for (item, path) in group
+        .tree()
+        .children
+        .iter()
+        .zip(["choice/one%2Ftwo", "choice/%40"])
+    {
+        assert_eq!(item.key, path);
+        assert!(!item.state.checked);
+        assert_eq!(item.style.constraints.grow, 1);
+    }
+}

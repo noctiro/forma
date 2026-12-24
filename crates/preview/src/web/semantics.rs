@@ -6,6 +6,7 @@ pub(super) struct ButtonState {
     pub role: Option<&'static str>,
     pub pressed: Option<&'static str>,
     pub checked: Option<&'static str>,
+    pub expanded: Option<&'static str>,
     pub current: Option<&'static str>,
 }
 
@@ -25,6 +26,7 @@ impl ButtonState {
             // The preview has one spatial toolbar. Its independent buttons
             // do not have the parent tablist or radiogroup of the source UI.
             Role::Toggle | Role::Radio => button.pressed = Some(flag(state.checked)),
+            Role::Select => button.expanded = Some(flag(state.expanded)),
             Role::Tab => button.pressed = Some(flag(state.selected)),
             Role::MenuItem if state.selected => button.current = Some("true"),
             _ => {}
@@ -36,6 +38,27 @@ impl ButtonState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_popup_controls_report_expansion() {
+        for expanded in [false, true] {
+            let project = |role| {
+                ButtonState::new(
+                    role,
+                    Control {
+                        expanded,
+                        ..Control::default()
+                    },
+                )
+            };
+            assert_eq!(
+                project(Role::Select).expanded,
+                Some(if expanded { "true" } else { "false" })
+            );
+            assert_eq!(project(Role::Modal).expanded, None);
+            assert_eq!(project(Role::Switch).expanded, None);
+        }
+    }
 
     #[test]
     fn selection_and_checked_state_do_not_leak_between_roles() {

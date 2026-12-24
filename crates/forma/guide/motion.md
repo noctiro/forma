@@ -6,7 +6,7 @@ Switches, checkboxes, tabs and segmented controls share a 200 ms cubic Bézier t
 
 Tabs and segments paint one passive indicator behind the selected item. Its target is the item's measured box, including padding. A long label can change both the width and position of the destination. When local effects are unavailable or motion is reduced, the same indicator moves directly to its destination. Style it with `TabsStyle` or `SegmentedControlStyle`.
 
-Use `PixelSheet::travel()` as the background of a layer with a translation transition or `animate_layout`. Arrange the cells from the resting appearance to the fully raised appearance. The transition selects them in order while lifting and in reverse while settling. Rapid reversals keep the current lift. All cells share one layout box, so leave transparent space around the resting artwork for expansion. No image timer runs when the layer is stationary. See the [Liquid Glass example](../../../examples/liquid-glass/src/menu.rs).
+Use `PixelSheet::travel()` as the background of a layer with a translation transition or `animate_layout`. Arrange the cells from the resting appearance to the fully raised appearance. The transition selects them in order while lifting and in reverse while settling. Rapid reversals keep the current lift. All cells share one layout box, so leave transparent space around the resting artwork for expansion. No image timer runs when the layer is stationary. See the [Liquid Glass design](../src/theme/liquid_glass/mod.rs).
 
 A world panel can sample switch movement and checkbox opacity on the host even when client drawing effects are unavailable. Reduced motion settles both controls immediately.
 

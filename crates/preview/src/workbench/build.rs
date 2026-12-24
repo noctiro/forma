@@ -35,6 +35,15 @@ impl forma_discovery::Scenario for Scenario<'_> {
             .map(|(size, view)| Sample::WorldPanel(size, view))
             .collect())
     }
+    fn local(
+        &self,
+        change: forma_model::LocalChange,
+    ) -> Result<Vec<Sample<Self::Action>>, EngineError> {
+        let mut open = self.clone();
+        std::sync::Arc::make_mut(&mut open.1.to_mut().session)
+            .apply::<()>(forma_model::Response::Local(change, None));
+        open.resolve_all()
+    }
     fn scroll(&mut self, key: forma_model::NodeId, offset: u64) {
         std::sync::Arc::make_mut(&mut self.1.to_mut().session)
             .set_position(key, forma_model::ScrollPosition::new([0, offset]));
@@ -219,6 +228,7 @@ impl Workbench {
             let mut sample_viewer = |state: &super::Snapshot| -> Result<(), EngineError> {
                 let mut sample = state.clone();
                 sample.configure_observer(&self.registry);
+                std::sync::Arc::make_mut(&mut sample.session).discover_locals();
                 if let Some(catalog) = self.registry.catalog {
                     if sample.session.viewports().is_empty()
                         && sample.session.viewports().commands.is_empty()

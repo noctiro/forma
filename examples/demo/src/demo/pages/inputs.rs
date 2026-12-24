@@ -244,7 +244,8 @@ impl Ui {
                     .justify(Align::End)
             } else {
                 self.component(
-                    forma::widgets::checkbox(caption, picked, move |_| action)
+                    self.components
+                        .checkbox(caption, picked, move |_| action)
                         .key(key)
                         .enabled(active)
                         .customize::<forma::theme::CheckboxStyle>(|style| style.size = Some(20)),

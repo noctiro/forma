@@ -8,7 +8,7 @@ The [MPL 2.0](LICENSE) covers Forma source files. Keep the notices and licenses 
 | --- | --- | --- |
 | Inter | Default text shaping and baked glyphs | [SIL OFL 1.1](crates/engine/layout/fonts/OFL.txt) · [Inter](https://github.com/rsms/inter) |
 | GNU Unifont 17.0.04 | Compressed BMP bitmap for native text in the preview | [SIL OFL 1.1 and upstream source](crates/preview/fonts/OFL.txt). The exported HTML includes this notice. |
-| Noto Sans CJK SC subset | Text in Demo, Material and Liquid Glass | [SIL OFL 1.1](examples/demo/fonts/OFL.txt) · [Noto CJK](https://github.com/notofonts/noto-cjk) |
+| Noto Sans CJK SC subset | Text in Demo and Design | [SIL OFL 1.1](examples/demo/fonts/OFL.txt) · [Noto CJK](https://github.com/notofonts/noto-cjk) |
 | DejaVu Sans subset | Arabic text in the localization example | [DejaVu font license and credits](examples/localization/fonts/LICENSE.txt) · [DejaVu](https://dejavu-fonts.github.io/) |
 | Unicode CLDR data via ICU 78.3 | Locale profiles compiled into message catalogs | [Unicode License v3](crates/engine/i18n-macros/UNICODE-LICENSE.txt) · [CLDR](https://cldr.unicode.org/) · [Maintenance notes](docs/development.md#locale-profiles) |
 

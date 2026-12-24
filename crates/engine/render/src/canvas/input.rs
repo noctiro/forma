@@ -499,7 +499,8 @@ impl<Action> CanvasFrame<Action> {
     }
     /// Compare geometry, scoping and bindings by slot, independent of paint.
     pub fn same_input_map(&self, other: &Self) -> bool {
-        self.modal == other.modal
+        self.design == other.design
+            && self.modal == other.modal
             && self.routes == other.routes
             && (Arc::ptr_eq(&self.targets, &other.targets)
                 || (self.targets().len() == other.targets().len()

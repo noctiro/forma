@@ -924,12 +924,13 @@ impl<'a, M: 'static> WorldView<'a, M> {
                 };
                 let identity = ctx.panels.get(path)?;
                 let session = ctx.session.panel(&identity.id).unwrap_or(ctx.session);
-                let mut tree = view.compose_scoped(
+                let mut tree = view.compose_mounted(
                     ctx.theme,
                     session.viewports(),
                     caps,
                     ctx.session.sampling,
                     identity.id.clone(),
+                    Some(session.locals()),
                 )?;
                 panel_identity = Some(identity);
                 session.prepare(&mut tree);

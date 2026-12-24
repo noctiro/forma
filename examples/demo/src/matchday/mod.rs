@@ -104,7 +104,7 @@ pub(crate) fn showroom(score: &Score) -> forma::WorldView<'_, ()> {
 /// The world panel, detail screen and overlay observe the same live score.
 #[cfg(all(feature = "plugin", not(target_arch = "wasm32")))]
 pub(crate) fn program() -> forma::runtime::Program<Score, Message> {
-    use forma::prelude::{Command, Effects, Program, SurfaceSpec, Visual};
+    use forma::prelude::{Command, Effects, Program, ProgramDesign, SurfaceSpec, Visual, design};
     Program::with_model(Score::default, |score, msg, _| match msg {
         Message::Open => Effects::from(Command::OpenPage("match".into())),
         Message::Control(Action::Close) => Command::ClosePage.into(),
@@ -113,12 +113,13 @@ pub(crate) fn program() -> forma::runtime::Program<Score, Message> {
             Effects::none()
         }
     })
-    .theme(controls::shared_theme())
     .localization(&msg::CATALOG)
     .world("board", |score| panel(score, 1.).map(|()| Message::Open))
     .world("showroom", |score| showroom(score).map(|()| Message::Open))
-    .screen("match", |score| {
-        controls::view(*score, Scope::Shared).map(Message::Control)
+    .design(design::standard(controls::shared_theme()), |app, ui| {
+        app.screen("match", move |score| {
+            controls::view(ui, *score, Scope::Shared).map(Message::Control)
+        })
     })
     .hud(SurfaceSpec::memoized("score"), SCORE, |score| {
         Visual::compose(move |ctx| ctx.child(0, Visual::from_node(score_hud(score, ctx.i18n))))

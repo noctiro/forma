@@ -1791,3 +1791,152 @@ fn host_preconditions_are_checked_before_delivering_external_commands() {
     );
     assert_eq!(calls.load(Ordering::Relaxed), 129);
 }
+
+#[test]
+fn picker_popup_belongs_to_one_player_and_commits_only_on_selection() {
+    let app = Program::new(
+        || (1, 0),
+        |state, (key, increment)| {
+            state.0 = key;
+            state.1 += increment;
+        },
+    )
+    .screen("choices", |&(active, count)| {
+        column([
+            Ui::<design::LiquidGlass>::default()
+                .picker([(1, "First"), (2, "Second")], active, |v| v)
+                .map(|key| (key, 1))
+                .key("picker"),
+            button("Other").key("other").on_press((1, 1)),
+            text(count.to_string()).font(Font::Native).key("updates"),
+        ])
+        .key("root")
+        .gap(8)
+        .role(Role::Modal)
+        .on_page_shortcut(Shortcut::Escape, (1, 10))
+    });
+    let mut s = Workbench::program("Choices", app)
+        .unwrap()
+        .players(2)
+        .into_session()
+        .unwrap();
+    let trigger = "root/picker";
+    let open = |s: &mut PreviewSession<Workbench>| {
+        let frame = render(s).unwrap();
+        let id = index(&frame, trigger).unwrap();
+        s.dispatch(generation(&frame).unwrap(), id).unwrap();
+        render(s).unwrap()
+    };
+    let popup = open(&mut s);
+    assert_eq!(node(&popup, trigger).unwrap()["state"]["expanded"], true);
+    assert!(index(&popup, "root/other").is_none());
+    assert_eq!(
+        popup["focused"],
+        index(&popup, "root/picker/@1/@0/1").unwrap()
+    );
+    s.switch_player(1).unwrap();
+    let other = render(&mut s).unwrap();
+    assert_eq!(node(&other, trigger).unwrap()["state"]["expanded"], false);
+    s.switch_player(0).unwrap();
+    let popup = render(&mut s).unwrap();
+    let dismiss = index(&popup, "root/picker/@1").unwrap();
+    s.press(generation(&popup).unwrap(), dismiss, [800, 400], false)
+        .unwrap();
+    let closed = render(&mut s).unwrap();
+    assert_eq!(closed["focused"], index(&closed, trigger).unwrap());
+    assert_eq!(node(&closed, trigger).unwrap()["label"], "First");
+    let popup = open(&mut s);
+    s.navigate(generation(&popup).unwrap(), Shortcut::Left)
+        .unwrap()
+        .unwrap();
+    let closed = render(&mut s).unwrap();
+    assert_eq!(closed["focused"], index(&closed, trigger).unwrap());
+    assert_eq!(node(&closed, "root/updates").unwrap()["label"], "0");
+    let popup = open(&mut s);
+    let active = node(&popup, "root/picker/@1/@0/1").unwrap();
+    assert!(
+        active["target"]["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k == "Escape")
+    );
+    s.navigate(generation(&popup).unwrap(), Shortcut::Escape)
+        .unwrap()
+        .unwrap();
+    let closed = render(&mut s).unwrap();
+    assert_eq!(closed["focused"], index(&closed, trigger).unwrap());
+    assert_eq!(node(&closed, "root/updates").unwrap()["label"], "0");
+    let popup = open(&mut s);
+    let second = index(&popup, "root/picker/@1/@0/2").unwrap();
+    s.dispatch(generation(&popup).unwrap(), second).unwrap();
+    let closed = render(&mut s).unwrap();
+    assert_eq!(node(&closed, trigger).unwrap()["label"], "Second");
+    assert_eq!(node(&closed, "root/updates").unwrap()["label"], "1");
+    assert_eq!(closed["focused"], index(&closed, trigger).unwrap());
+    assert!(s.session().unwrap().locals().is_empty());
+}
+
+#[test]
+fn live_dialog_samples_temporary_content_and_retires_it_on_unmount() {
+    use forma::foundation::Binding;
+    struct Draft;
+    let app = Program::new(|| true, |shown, value| *shown = value)
+        .sample(false)
+        .native_dialog(
+            "notice",
+            NativeDialogMode::Live {
+                exit: NodeId::new("page").child("exit"),
+            },
+            |&shown| {
+                let ui = Ui::<Standard>::default();
+                let mut controls = vec![
+                    ui.button("Exit", false).size(64, 24).key("exit"),
+                    ui.button("Toggle", !shown)
+                        .size(96, 24)
+                        .at(72, 0)
+                        .key("toggle"),
+                ];
+                if shown {
+                    controls.push(
+                        View::compose(move |ctx| {
+                            let (draft, value) = ctx.local::<Draft>();
+                            let pending = value.is_some();
+                            if !pending {
+                                ctx.sample_local(&draft, || Draft);
+                            }
+                            ctx.compose(ui.button_with(
+                                if pending { "Preview" } else { "Edit" },
+                                Binding::new(move |_| draft.set(Draft)),
+                            ))
+                        })
+                        .key("edit")
+                        .size(96, 24)
+                        .at(0, 32),
+                    );
+                }
+                stack(controls).key("page")
+            },
+        );
+    let mut session = Workbench::program("Live", app)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let mut frame = render(&mut session).unwrap();
+    for (key, mounted) in [
+        ("page/edit", true),
+        ("page/toggle", false),
+        ("page/toggle", true),
+    ] {
+        session
+            .dispatch(generation(&frame).unwrap(), index(&frame, key).unwrap())
+            .unwrap();
+        frame = render(&mut session).unwrap();
+        assert_eq!(index(&frame, "page/edit").is_some(), mounted);
+        assert_eq!(
+            session.session().unwrap().locals().is_empty(),
+            key != "page/edit"
+        );
+    }
+    assert_eq!(node(&frame, "page/edit").unwrap()["label"], "Edit");
+}

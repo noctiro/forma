@@ -123,14 +123,44 @@ pub struct Surface<S, M> {
     spec: SurfaceSpec,
     kind: SurfaceKind,
     body: Body<S, M>,
+    variants: Vec<Body<S, M>>,
     effects: Option<Box<crate::screen::EffectSelection<S>>>,
 }
 impl<S, M: 'static> Surface<S, M> {
+    pub(crate) fn add_variant(&mut self, other: Self) -> Result<(), EngineError> {
+        if self.spec != other.spec
+            || self.kind != other.kind
+            || std::mem::discriminant(&self.body) != std::mem::discriminant(&other.body)
+            || !self
+                .post_resources()
+                .map(|effect| effect.id())
+                .eq(other.post_resources().map(|effect| effect.id()))
+        {
+            return Err(EngineError::Field(format!(
+                "inconsistent design declaration for '{}'",
+                self.id()
+            )));
+        }
+        self.variants.push(other.body);
+        Ok(())
+    }
+    fn implementation(&self, theme: &Theme) -> &Body<S, M> {
+        if self.variants.is_empty() {
+            return &self.body;
+        }
+        let index = super::design_index(theme);
+        index
+            .checked_sub(1)
+            .and_then(|i| self.variants.get(i))
+            .unwrap_or(&self.body)
+    }
+
     pub(crate) fn world(spec: crate::world::WorldSpec<S>, build: Arc<WorldBuilder<S, M>>) -> Self {
         Self {
             spec: spec.spec,
             kind: SurfaceKind::World,
             effects: None,
+            variants: Vec::new(),
             body: Body::World(build, spec.dependency),
         }
     }
@@ -144,7 +174,23 @@ impl<S, M: 'static> Surface<S, M> {
     /// # Errors
     /// Rejects non-world surfaces.
     pub fn world_view<'a>(&self, model: &'a S) -> Result<crate::WorldView<'a, M>, EngineError> {
-        match &self.body {
+        Self::build_world(&self.body, model)
+    }
+    /// Build the spatial hierarchy for the observer's effective preset.
+    /// # Errors
+    /// Rejects non-world surfaces.
+    pub fn world_view_for<'a>(
+        &self,
+        model: &'a S,
+        theme: &Theme,
+    ) -> Result<crate::WorldView<'a, M>, EngineError> {
+        Self::build_world(self.implementation(theme), model)
+    }
+    fn build_world<'a>(
+        body: &Body<S, M>,
+        model: &'a S,
+    ) -> Result<crate::WorldView<'a, M>, EngineError> {
+        match body {
             Body::World(build, _) => Ok(build(model)),
             _ => Err(EngineError::InvalidState("expected a world surface")),
         }
@@ -158,6 +204,7 @@ impl<S, M: 'static> Surface<S, M> {
             spec,
             kind,
             effects: None,
+            variants: Vec::new(),
             body: Body::Personal(Arc::new(build)),
         }
     }
@@ -170,6 +217,7 @@ impl<S, M: 'static> Surface<S, M> {
             spec: id.into(),
             kind: SurfaceKind::NativeForm,
             effects: None,
+            variants: Vec::new(),
             body: Body::PersonalForm(Arc::new(build), Arc::new(submit)),
         }
     }
@@ -212,6 +260,7 @@ impl<S, M: 'static> Surface<S, M> {
             spec,
             kind,
             effects: None,
+            variants: Vec::new(),
             body: Body::View(Arc::new(f)),
         }
     }
@@ -224,6 +273,7 @@ impl<S, M: 'static> Surface<S, M> {
             spec: id.into(),
             kind: SurfaceKind::NativeForm,
             effects: None,
+            variants: Vec::new(),
             body: Body::NativeForm(Arc::new(build), Arc::new(submit)),
         }
     }
@@ -292,7 +342,7 @@ impl<S, M: 'static> Surface<S, M> {
         viewer: Option<Viewer>,
         locale: Option<forma_i18n::Localizer>,
     ) -> Result<forma_model::Node<Binding<M>>, EngineError> {
-        let view = match &self.body {
+        let view = match self.implementation(theme) {
             Body::View(build) => build(model),
             Body::World(..) => return Err(EngineError::InvalidState("use world_view for a world")),
             Body::Personal(build) => build(
@@ -316,11 +366,14 @@ impl<S, M: 'static> Surface<S, M> {
         } else {
             view
         };
-        let mut tree = if session.sampling {
-            view.compose_sample(theme, &session.viewports, self.kind.capabilities())?
-        } else {
-            view.compose_for(theme, &session.viewports, self.kind.capabilities())?
-        };
+        let mut tree = view.compose_mounted(
+            theme,
+            &session.viewports,
+            self.kind.capabilities(),
+            session.sampling,
+            Default::default(),
+            Some(session.locals()),
+        )?;
         session.prepare(&mut tree);
         Ok(tree)
     }

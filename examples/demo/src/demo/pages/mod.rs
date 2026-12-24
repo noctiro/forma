@@ -40,6 +40,7 @@ mod world;
 type Widget = Node<Action>;
 
 struct Ui {
+    components: forma::design::Ui,
     locale: forma::i18n::Localizer,
     error: std::cell::OnceCell<EngineError>,
     capabilities: forma::model::Capabilities,
@@ -173,6 +174,7 @@ impl Ui {
         );
         let theme = theme.accessible(&player);
         Self {
+            components: Default::default(),
             locale: demo.locale,
             error: Default::default(),
             theme,
@@ -301,7 +303,9 @@ impl Ui {
         primary: bool,
         action: Action,
     ) -> Widget {
-        let view = forma::widgets::button(label)
+        let view = self
+            .components
+            .button(label, action)
             .key(key)
             .selected(state.selected)
             .checked(state.checked)
@@ -309,8 +313,7 @@ impl Ui {
             .tone(state.tone)
             .enabled(state.availability != Availability::Disabled)
             .loading(state.availability == Availability::Loading)
-            .customize::<forma::theme::ButtonStyle>(|style| style.padding = Some(Insets::ZERO))
-            .on_press(action);
+            .customize::<forma::theme::ButtonStyle>(|style| style.padding = Some(Insets::ZERO));
         let view = if primary { view.primary() } else { view };
         self.component(view).map_actions(|_| action)
     }
@@ -353,7 +356,8 @@ impl Ui {
 
     fn progress(&self, key: &str, value: u16, max: u16, width: u16) -> Widget {
         self.component(
-            forma::widgets::progress_bar(forma::model::Progress::ratio(value.into(), max.into()))
+            self.components
+                .progress_bar(forma::model::Progress::ratio(value.into(), max.into()))
                 .key(key)
                 .size(width, BAR_HEIGHT),
         )

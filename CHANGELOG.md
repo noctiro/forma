@@ -10,4 +10,4 @@ Initial release of Forma, a Rust UI library for Pumpkin plugins targeting Minecr
 - Share a model across multiple views or keep state and language preferences separate for each player.
 - Preview interfaces in a browser without running Minecraft or Pumpkin. Inspect layout, hit regions and keyboard focus, or export a standalone HTML preview powered by WebAssembly.
 - Generate and verify resource packs, then package plugins with an embedded or shared Forma runtime.
-- Explore four [examples](examples/README.md), from a single audio setting in Quickstart to a multiplayer scoreboard in the [Demo](examples/demo/README.md).
+- Explore the [examples](examples/README.md), from a single audio setting in Quickstart to a multiplayer scoreboard in the [Demo](examples/demo/README.md).
