@@ -116,13 +116,13 @@ web-sys = "0.3.107"
 zeno = "0.3.3"
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-pumpkin-world = { git = "https://github.com/noctiro/Pumpkin.git", rev = "90db81f498762ae05c353933ccac60f7c0cfdbb9" }
-pumpkin-data = { git = "https://github.com/noctiro/Pumpkin.git", rev = "90db81f498762ae05c353933ccac60f7c0cfdbb9" }
-pumpkin-nbt = { git = "https://github.com/noctiro/Pumpkin.git", rev = "90db81f498762ae05c353933ccac60f7c0cfdbb9" }
-pumpkin = { package = "pumpkin-core", git = "https://github.com/noctiro/Pumpkin.git", rev = "90db81f498762ae05c353933ccac60f7c0cfdbb9" }
-pumpkin-api-macros = { git = "https://github.com/noctiro/Pumpkin.git", rev = "90db81f498762ae05c353933ccac60f7c0cfdbb9" }
-pumpkin-protocol = { git = "https://github.com/noctiro/Pumpkin.git", rev = "90db81f498762ae05c353933ccac60f7c0cfdbb9" }
-pumpkin-util = { git = "https://github.com/noctiro/Pumpkin.git", rev = "90db81f498762ae05c353933ccac60f7c0cfdbb9" }
+pumpkin-world = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
+pumpkin-data = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
+pumpkin-nbt = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
+pumpkin = { package = "pumpkin-core", git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
+pumpkin-api-macros = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
+pumpkin-protocol = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
+pumpkin-util = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
 
 forma-i18n = { path = "crates/engine/i18n" }
 forma-i18n-macros = { path = "crates/engine/i18n-macros" }

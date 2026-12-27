@@ -16,6 +16,6 @@ The [native font metrics](crates/engine/projection/src/native-26.4.bin) record m
 
 ## Redistributing builds
 
-The pinned [Pumpkin revision](https://github.com/noctiro/Pumpkin/tree/90db81f498762ae05c353933ccac60f7c0cfdbb9) declares GPL-3.0 for the Pumpkin crates. Review the [GPLv3 distribution terms](https://www.gnu.org/licenses/gpl-3.0.html) for linked plugins and shared runtimes before publishing binaries. Provide the applicable license texts and corresponding source, including the exact revisions and build instructions for distributed components.
+The pinned [Pumpkin 0.3.1 revision](https://github.com/Pumpkin-MC/Pumpkin/tree/07c5eb107981e8d8128d55bffa96ed9d1b480b6d) declares GPL-3.0 for the Pumpkin crates. Review the [GPLv3 distribution terms](https://www.gnu.org/licenses/gpl-3.0.html) for linked plugins and shared runtimes before publishing binaries. Provide the applicable license texts and corresponding source, including the exact revisions and build instructions for distributed components.
 
 For a release, record the Forma commit, [toolchain](rust-toolchain.toml) and [lockfile](Cargo.lock). Use `cargo metadata --locked --format-version 1` to inspect the resolved packages and their license declarations. Check the actual dependency licenses and notices for each distributed target and feature set.

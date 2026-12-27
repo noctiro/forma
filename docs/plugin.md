@@ -12,7 +12,7 @@ If the plugin loads but the UI is missing, start with [troubleshooting](#trouble
 
 ## Build requirements
 
-- Target **Minecraft Java 26.4** and the Pumpkin revision pinned in the workspace [`Cargo.toml`](../Cargo.toml).
+- Target **Minecraft Java 26.4** and Pumpkin 0.3.1 as pinned in the workspace [`Cargo.toml`](../Cargo.toml).
 - Use the [same Rust toolchain](../rust-toolchain.toml), operating system and architecture for Pumpkin and its native plugins.
 - The following steps assume sibling directories named `forma/` and `my-plugin/`. Run the commands from `my-plugin/`.
 
