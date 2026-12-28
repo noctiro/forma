@@ -143,6 +143,10 @@ mod tests {
             let queued = packet.bytes();
             assert_eq!(queued.as_ptr(), packet.bytes().as_ptr());
             assert_eq!(
+                pumpkin::net::java::JavaClient::encode_packet(&packet).unwrap(),
+                reference
+            );
+            assert_eq!(
                 packet.serialize_packet(&CURRENT_MC_VERSION).unwrap(),
                 reference
             );

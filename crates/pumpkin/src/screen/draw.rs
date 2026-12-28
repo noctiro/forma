@@ -107,14 +107,14 @@ pub(super) fn start(player: &Player) -> Result<(), Error> {
 }
 
 pub(super) fn page(player: &Player, stream: &super::segments::Composition) -> Result<(), Error> {
-    crate::transport::send_with(player, |_| stream.packet())
+    crate::transport::send_with(player, || stream.packet())
 }
 
 pub(super) fn cursor_feedback(
     player: &Player,
     cursor_feedback: CursorFeedback,
 ) -> Result<(), Error> {
-    crate::transport::send_with(player, |_| cursor_feedback.packet())
+    crate::transport::send_with(player, || cursor_feedback.packet())
 }
 
 pub(super) fn clear_pointer(player: &Player) -> Result<(), Error> {

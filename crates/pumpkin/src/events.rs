@@ -12,7 +12,10 @@ use pumpkin::{
     },
     server::Server,
 };
-use pumpkin_data::packet::{CURRENT_MC_VERSION, PacketId, serverbound::play};
+use pumpkin_data::{
+    dimension::Dimension,
+    packet::{CURRENT_MC_VERSION, PacketId, serverbound::play},
+};
 use pumpkin_protocol::{
     ServerPacket,
     java::server::play::{ActionType, SAttack, SSpectateEntity},
@@ -88,7 +91,7 @@ impl EventRwHandler<PacketReceivedEvent> for Runtime {
                 }
                 return;
             }
-            // Java 26.4 sends left clicks separately. Pumpkin drops ATTACK
+            // The Java client sends left clicks separately. Pumpkin drops ATTACK
             // targets missing from the world before firing an entity event.
             let mut payload = &event.payload[..];
             let target = match packet {
@@ -139,12 +142,7 @@ impl EventRoHandler<ServerTickEndEvent> for Runtime {
         _: &'event ServerTickEndEvent,
     ) -> BoxFuture<'event, ()> {
         Box::pin(async move {
-            if let Some(world) = server
-                .worlds
-                .load()
-                .iter()
-                .find(|w| w.dimension == pumpkin_data::dimension::Dimension::OVERWORLD)
-            {
+            if let Some(world) = server.get_loaded_world(&Dimension::OVERWORLD) {
                 let age = crate::lock(&world.level_time).world_age;
                 crate::lock(&self.game_clock).observe(age, std::time::Instant::now());
             }

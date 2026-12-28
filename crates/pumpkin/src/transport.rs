@@ -7,14 +7,14 @@ use pumpkin::{
 use pumpkin_protocol::{ClientPacket, ser::WritingError};
 
 pub fn send_packet(player: &Player, packet: &impl ClientPacket) -> Result<(), Error> {
-    send_with(player, |client| client.serialize_packet(packet))
+    send_with(player, || JavaClient::encode_packet(packet))
 }
 
 // The client still owns queue admission, packet events, version conversion
 // and connection framing. Never serialize a packet for a closed connection.
 pub(crate) fn send_with(
     player: &Player,
-    prepare: impl FnOnce(&JavaClient) -> Result<Bytes, WritingError>,
+    prepare: impl FnOnce() -> Result<Bytes, WritingError>,
 ) -> Result<(), Error> {
     let ClientPlatform::Java(client) = player.client.as_ref() else {
         return Err(Error::Unavailable("Java client"));
@@ -22,7 +22,7 @@ pub(crate) fn send_with(
     if player.client.closed() {
         return Err(Error::Disconnected);
     }
-    let data = prepare(client)?;
+    let data = prepare()?;
     if client.try_enqueue_packet_data(data) {
         Ok(())
     } else {

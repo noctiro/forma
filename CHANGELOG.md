@@ -4,6 +4,8 @@
 
 - Target Minecraft Java 26.4.1 (protocol 779) with Pumpkin 0.3.1. Rebuild native plugins and any shared host for [plugin API 17](docs/plugin.md#build-requirements).
 - Verify the same native font advances from either Java 26.4 or 26.4.1. Existing font measurements and resource pack format 104.0 remain compatible.
+- Return `Error::Expired` when a plugin tries to install Forma or start a shared host with a context retained after unload.
+- Preserve the exact final point of animated paths, even when the starting coordinates are much larger. Reuse each GLB node's transform across its mesh primitives.
 
 ## 1.0.0
 

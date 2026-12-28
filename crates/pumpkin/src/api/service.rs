@@ -4,7 +4,10 @@ use crate::{Error, Package, Runtime, resources::Packs};
 use pumpkin::plugin::{Context, Payload};
 use std::{
     any::Any,
-    sync::{Arc, OnceLock, atomic::AtomicBool},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -32,12 +35,25 @@ impl Payload for Runtime {
     }
 }
 
+async fn lookup(context: &Context) -> Result<Option<Arc<Runtime>>, Error> {
+    let runtime = context.get_service::<Runtime>(SERVICE).await;
+    // A retained Context can outlive its plugin, including across the lookup.
+    if context.is_sealed() {
+        return Err(Error::Expired);
+    }
+    Ok(runtime)
+}
+
 impl Client {
     pub(super) async fn connect(&self) -> Result<(), Error> {
         let context = self.context.upgrade().ok_or(Error::Expired)?;
         // Pumpkin loads native plugins in no guaranteed order. A dependent plugin
         // may register its driver before the host has published the service.
-        if let Some(rt) = context.get_service::<Runtime>(SERVICE).await {
+        let runtime = lookup(&context).await?;
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(Error::Expired);
+        }
+        if let Some(rt) = runtime {
             if !rt.host || !rt.packs.matches(&self.package) {
                 return Err(Error::Unavailable(
                     "Forma host, resource pack or delivery mode does not match this bundle",
@@ -63,7 +79,7 @@ impl Forma {
     ///
     /// # Errors
     ///
-    /// Requires a package with an index and rejects an already installed runtime.
+    /// Requires a package with an index and rejects an expired context or an existing runtime.
     pub async fn host(context: &Arc<Context>, package: Package) -> Result<Self, Error> {
         if !package.owns_runtime() {
             return Err(Error::InvalidInput("the host requires a packaged index"));
@@ -85,7 +101,7 @@ impl Forma {
             leave: OnceLock::new(),
         });
         if let IndexSource::Provided(index) = &app.package.index {
-            if context.get_service::<Runtime>(SERVICE).await.is_some() {
+            if lookup(context).await?.is_some() {
                 return Err(Error::Unavailable(
                     "a Forma runtime is already installed, use a shared bundle",
                 ));
@@ -95,6 +111,13 @@ impl Forma {
                 rt.connect(&app.inbox);
             }
             context.register_service(SERVICE, Arc::clone(&rt)).await;
+            // Pumpkin silently refuses new services once unload starts.
+            if !lookup(context)
+                .await?
+                .is_some_and(|service| Arc::ptr_eq(&service, &rt))
+            {
+                return Err(Error::Expired);
+            }
             app.runtime.set(rt).map_err(|_| Error::Expired)?;
         } else {
             app.connect().await?;

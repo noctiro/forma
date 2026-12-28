@@ -104,7 +104,7 @@ fn entity(
     ))
 }
 
-// Java 26.4 LightCoordsUtil.pack(block, sky).
+// Java client LightCoordsUtil.pack(block, sky).
 const FULL_BRIGHT: i32 = (15 << 4) | (15 << 20);
 
 #[derive(Clone, Copy)]
@@ -187,7 +187,7 @@ impl TextPlane {
     fn pair(&mut self, player: &Arc<Player>) -> Result<(), Error> {
         if !self.tracker.seen(player) {
             self.tracker.pair(player, true);
-            if let Err(error) = transport::send_with(player, |_| Ok(self.payload.bytes())) {
+            if let Err(error) = transport::send_with(player, || Ok(self.payload.bytes())) {
                 self.tracker.pair(player, false);
                 return Err(error);
             }
