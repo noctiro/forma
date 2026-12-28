@@ -193,7 +193,7 @@ fn channel(a: Option<u32>, b: Option<u32>, t: f64) -> Option<u32> {
 // oscillator's time axis to the authored duration in both directions.
 fn spring_sample(
     timing: forma_model::Motion,
-    elapsed: f64,
+    elapsed: Duration,
     from: f64,
     to: f64,
     v: f64,
@@ -201,12 +201,12 @@ fn spring_sample(
     let forma_model::Easing::Spring(s) = timing.easing else {
         return None;
     };
-    let ms = f64::from(timing.duration_ms);
-    if elapsed >= ms {
+    let duration = Duration::from_millis(timing.duration_ms.into());
+    if elapsed >= duration {
         return None;
     }
-    let speed = s.seconds() * 1000. / ms;
-    let (value, velocity) = s.advance(from, to, v / speed, elapsed * speed / 1000.);
+    let speed = s.seconds() / duration.as_secs_f64();
+    let (value, velocity) = s.advance(from, to, v / speed, elapsed.as_secs_f64() * speed);
     Some((value, velocity * speed))
 }
 // A travel sheet rises before the bulk of the movement, holds briefly, then
@@ -215,7 +215,9 @@ fn travel_weight(motion: Motion, start: Duration, now: Duration, initial: f64) -
     if motion.duration_ms == 0 {
         return 0.;
     }
-    let t = now.saturating_sub(start).as_secs_f64() * 1000. / f64::from(motion.duration_ms);
+    let t = now
+        .saturating_sub(start)
+        .div_duration_f64(Duration::from_millis(motion.duration_ms.into()));
     let smooth = |p: f64| {
         let p = p.clamp(0., 1.);
         p * p * (3. - 2. * p)
@@ -302,10 +304,7 @@ impl LayoutState {
         if !self.playing(now) {
             return Ok(Affine2::IDENTITY);
         }
-        let t = self.motion.easing.apply(
-            now.saturating_sub(self.start).as_secs_f64() * 1000.
-                / f64::from(self.motion.duration_ms),
-        );
+        let (t, _) = self.motion.sample(now.saturating_sub(self.start));
         matrix(self.initial, Affine2::IDENTITY, t)
     }
     fn displayed(self, now: Duration) -> Result<[[f64; 2]; 2], EngineError> {
@@ -346,17 +345,11 @@ impl ValueTrack {
             return self.value.sample(elapsed);
         }
         let to = self.value.sample(Duration::ZERO);
-        if elapsed >= self.duration() {
+        let (progress, done) = self.timing.sample(elapsed);
+        if done {
             return to;
         }
-        self.from
-            .mix(
-                to,
-                self.timing
-                    .easing
-                    .apply(elapsed.as_secs_f64() / self.duration().as_secs_f64()),
-            )
-            .clamp(0., 1.)
+        self.from.mix(to, progress).clamp(0., 1.)
     }
 }
 #[derive(Clone)]
@@ -453,15 +446,15 @@ impl Track {
             if layer_only && !matches!(p, P::Transform | P::Opacity) {
                 continue;
             }
-            let elapsed = now.saturating_sub(start).as_secs_f64() * 1000.;
             if !from.changed(&out, p) {
                 continue;
             }
+            let elapsed = now.saturating_sub(start);
             let m = self.spec.timing(p);
-            if elapsed >= f64::from(m.duration_ms) {
+            let (t, done) = m.sample(elapsed);
+            if done {
                 continue;
             }
-            let t = m.easing.apply(elapsed / f64::from(m.duration_ms));
             let a = &from.appearance;
             let b = &mut out.appearance;
             let mix = |x: u16, y: u16| i32::from(x).mix(i32::from(y), t).clamp(0, 65535) as u16;
@@ -980,7 +973,7 @@ impl Tracks {
                                     f64::from(previous.to.opacity),
                                 )
                             };
-                            let dt = now.saturating_sub(active.starts[i]).as_secs_f64() * 1000.;
+                            let dt = now.saturating_sub(active.starts[i]);
                             *value = if !previous.to.changed(&to, p)
                                 && previous.spec.timing(p) == spec.timing(p)
                             {

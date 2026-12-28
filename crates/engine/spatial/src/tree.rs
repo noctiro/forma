@@ -163,12 +163,10 @@ impl Channel {
         let Some(track) = self.tracks.get(&id) else {
             return Ok((self.poses[id.0 as usize], false));
         };
-        let t = now.saturating_sub(track.start).as_secs_f64() * 1000.
-            / f64::from(track.motion.duration_ms);
-        if t >= 1. {
+        let (progress, done) = track.motion.sample(now.saturating_sub(track.start));
+        if done {
             return Ok((track.target, true));
         }
-        let progress = track.motion.easing.apply(t);
         let mut pose = track.from.interpolate(track.target, progress)?;
         if track.pivot != DVec3::ZERO {
             // Keep the pivot on its own path while rotation and scale change.
@@ -713,6 +711,24 @@ impl SpatialInstance {
         }
         Ok(&self.dirty)
     }
+}
+
+#[test]
+fn stepped_transition_finishes_on_its_deadline() {
+    let id = SpatialId(0, 0);
+    let mut channel = Channel::default();
+    channel.poses.push(Transform3::IDENTITY);
+    let target = Transform3::new([8., 0., 0.], [0.; 3], 1., [0.; 3]).unwrap();
+    let steps = forma_motion::Easing::Steps(2.try_into().unwrap());
+    let motion = Motion::ease_out_ms(1001).easing(steps);
+    let start = Duration::from_millis(20);
+    channel.retarget(id, target, motion, start, None);
+    let end = start + Duration::from_millis(1001);
+    let last_tick = end.checked_sub(Duration::from_nanos(1)).unwrap();
+    let (before, done) = channel.sample(id, last_tick).unwrap();
+    assert!(!done);
+    assert_eq!(before.position(), [4., 0., 0.]);
+    assert_eq!(channel.sample(id, end).unwrap(), (target, true));
 }
 
 #[test]

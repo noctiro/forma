@@ -628,10 +628,7 @@ impl RenderPlan {
             };
             let elapsed = now.saturating_sub(f.start);
             let (t, done) = match r.behavior {
-                ScrollBehavior::Smooth(m) if !reduced && m.duration_ms > 0 => {
-                    let t = elapsed.as_secs_f64() * 1000. / f64::from(m.duration_ms);
-                    (m.easing.apply(t), t >= 1.)
-                }
+                ScrollBehavior::Smooth(m) if !reduced => m.sample(elapsed),
                 ScrollBehavior::Inertia(d) if !reduced => {
                     let rest = d.remaining(elapsed);
                     let distance = (0..2)

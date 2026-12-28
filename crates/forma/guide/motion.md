@@ -20,6 +20,18 @@ Use `theme.with_motion_for(MotionRole::State, timing)` to change discrete transi
 
 Custom controls can share the same timing. Read the resolved value from `ctx.control` inside the [behavior adapter’s content](components.md#compose-custom-controls). Keep a stable key for each moving part. When `ctx.theme.motion_for(MotionRole::State)` returns `Some(timing)`, declare a transition on that part. When it returns `None`, draw the target directly. This keeps local theme overrides and reduced motion effective without a separate animation clock.
 
+For a custom drawing, pass elapsed time to `Motion::sample`. It returns the eased progress and a completion flag. Use the flag to decide when to stop requesting frames. A spring can cross the target while it is still moving.
+
+```rust
+use forma::prelude::{Easing, Motion};
+use std::{num::NonZeroU32, time::Duration};
+
+let steps = NonZeroU32::new(4).unwrap();
+let timing = Motion::new().duration_ms(1000).easing(Easing::Steps(steps));
+assert_eq!(timing.sample(Duration::from_millis(250)), (0.25, false));
+assert_eq!(timing.sample(Duration::from_secs(1)), (1.0, true));
+```
+
 ## Show a measurement or countdown
 
 Use `progress_bar(Progress::ratio(value, max))` for measurements and `progress_ring(Progress::countdown(remaining, total))` for a timer. Zero capacity is empty. Changing a value or layout transition in flight continues from the displayed sample, even when the destination stays the same. `Motion::immediate()` settles the transition at once. A stable key keeps the clock running across unrelated redraws. Pass a new position to seek, use `Progress::fixed(position, total)` to pause, and supply a fresh `.at(now)` to restart the same clock. The anchor uses the host animation clock.

@@ -60,13 +60,9 @@ impl LayoutMotion {
         elapsed: Duration,
         reduced: bool,
     ) -> Result<(FramePatch, bool), EngineError> {
-        let duration = Duration::from_millis(self.motion.duration_ms.into());
-        let running = !reduced && elapsed < duration;
+        let (t, done) = self.motion.sample(elapsed);
+        let running = !reduced && !done;
         let transform = if running {
-            let t = self
-                .motion
-                .easing
-                .apply(elapsed.as_secs_f64() / duration.as_secs_f64());
             let axis = |a: i32, size: i32, b: i32, target: i32| {
                 let scale = (f64::from(size) / f64::from(target)).mix(1., t).max(0.);
                 let offset = (f64::from(a) - f64::from(b)

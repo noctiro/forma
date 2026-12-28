@@ -271,16 +271,11 @@ struct Fade {
 
 impl Fade {
     fn weights(&self, now: Duration) -> ([f64; 8], bool) {
-        let t = now.saturating_sub(self.start).as_secs_f64() * 1000.
-            / f64::from(self.timing.duration_ms);
-        let p = if t >= 1. {
-            1.
-        } else {
-            self.timing.easing.apply(t).clamp(0., 1.)
-        };
+        let (progress, done) = self.timing.sample(now.saturating_sub(self.start));
+        let p = progress.clamp(0., 1.);
         let mut weights = self.from.map(|weight| weight * (1. - p));
         weights[self.target] += p;
-        (weights, t >= 1.)
+        (weights, done)
     }
 }
 

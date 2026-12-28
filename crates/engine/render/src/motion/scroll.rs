@@ -75,13 +75,10 @@ impl ScrollMotion {
         let elapsed = now.saturating_sub(self.start);
         let (next, done) = match self.drive {
             Drive::Seek(to, motion) => {
-                let span = Duration::from_millis(motion.duration_ms.into());
-                if reduced || elapsed >= span || to == self.origin {
+                let (t, done) = motion.sample(elapsed);
+                if reduced || done || to == self.origin {
                     (to, true)
                 } else {
-                    let t = motion
-                        .easing
-                        .apply(elapsed.as_secs_f64() / span.as_secs_f64());
                     let delta = (i128::from(to) - i128::from(self.origin)) as f64 * t;
                     (self.shift(delta), false)
                 }
@@ -109,6 +106,24 @@ impl ScrollMotion {
             .saturating_add(delta.round() as i128)
             .clamp(0, i128::from(self.maximum)) as u64
     }
+}
+
+#[test]
+fn stepped_scroll_advances_at_the_boundary_and_stops_at_the_target() {
+    let list = forma_model::VirtualList::new((0..100).map(|i| (i, 20))).unwrap();
+    let mut window = list.window(50).unwrap();
+    let motion = Motion::new()
+        .duration_ms(1000)
+        .easing(forma_model::Easing::Steps(100.try_into().unwrap()));
+    let target = ScrollTarget::Pixels([0, 1000]);
+    let mut scroll = ScrollMotion::seek(&window, &target, Duration::ZERO, motion).unwrap();
+    let ms = Duration::from_millis;
+    assert!(scroll.advance(&mut window, ms(289), false));
+    assert_eq!(window.scroll_offset(), 280);
+    assert!(scroll.advance(&mut window, ms(290), false));
+    assert_eq!(window.scroll_offset(), 290);
+    assert!(!scroll.advance(&mut window, ms(1000), false));
+    assert_eq!(window.scroll_offset(), 1000);
 }
 
 #[test]

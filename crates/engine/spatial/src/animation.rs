@@ -140,13 +140,7 @@ impl Animation3 {
             let Some(t) = elapsed.checked_sub(s.start) else {
                 continue;
             };
-            let p = if t >= Duration::from_millis(s.motion.duration_ms.into()) {
-                1.
-            } else {
-                s.motion
-                    .easing
-                    .apply(t.as_secs_f64() * 1000. / f64::from(s.motion.duration_ms))
-            };
+            let (p, _) = s.motion.sample(t);
             pose = pose.compose(Transform3::new(
                 if s.path.len() < 2 {
                     [0.; 3]

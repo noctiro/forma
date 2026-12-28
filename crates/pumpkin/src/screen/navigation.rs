@@ -99,10 +99,9 @@ impl<A> ActiveScreen<A> {
             self.fade.clone()
         };
         if let Some(mut fade) = fade {
-            let t = now.saturating_sub(fade.start).as_secs_f64() * 1000.
-                / f64::from(fade.timing.duration_ms);
-            if t < 1. && !frame.motion.reduced {
-                let level = (fade.timing.easing.apply(t) * f64::from(FULL))
+            let (progress, done) = fade.timing.sample(now.saturating_sub(fade.start));
+            if !done && !frame.motion.reduced {
+                let level = (progress * f64::from(FULL))
                     .round()
                     .clamp(1., f64::from(PAGE_LEVELS)) as u8;
                 if !redraw && level == fade.level {

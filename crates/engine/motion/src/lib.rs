@@ -59,6 +59,18 @@ impl Easing {
     pub fn cubic_bezier(points: [f64; 4]) -> Result<Self, MotionError> {
         Ok(Self::Bezier(Bezier::try_from(points)?))
     }
+
+    // Both values are nanoseconds within a nonempty cycle. Even Duration::MAX
+    // times u32::MAX fits u128. Divide after multiplying so a step never lags
+    // at a boundary such as 29 / 100.
+    fn sample_phase(self, elapsed: u128, duration: u128) -> f64 {
+        if let Self::Steps(count) = self {
+            let step = elapsed * u128::from(count.get()) / duration;
+            return step as f64 / f64::from(count.get());
+        }
+        self.apply(elapsed as f64 / duration as f64)
+    }
+
     /// Evaluate the curve after clamping input progress to the unit interval.
     pub fn apply(self, progress: f64) -> f64 {
         let progress = progress.clamp(0., 1.);
@@ -211,6 +223,20 @@ impl Motion {
     pub fn duration(self, time: std::time::Duration) -> Self {
         self.duration_ms(time.as_millis().min(u128::from(u32::MAX)) as u32)
     }
+
+    /// Return eased progress and whether the transition has reached its duration.
+    /// Spring and Bézier curves can cross the target before completion.
+    pub fn sample(self, elapsed: Duration) -> (f64, bool) {
+        let duration = Duration::from_millis(self.duration_ms.into());
+        if elapsed >= duration {
+            return (1., true);
+        }
+        (
+            self.easing
+                .sample_phase(elapsed.as_nanos(), duration.as_nanos()),
+            false,
+        )
+    }
 }
 
 /// Exponentially damped free motion, expressed in seconds.
@@ -336,15 +362,13 @@ impl Timeline {
         if cycles.is_some_and(|count| cycle >= u128::from(count)) {
             return (end, true);
         }
-        let phase = (time.as_nanos() % duration) as f64 / duration as f64;
-        (
-            self.easing.apply(if self.alternate && cycle % 2 == 1 {
-                1. - phase
-            } else {
-                phase
-            }),
-            false,
-        )
+        let phase = time.as_nanos() % duration;
+        let elapsed = if self.alternate && cycle % 2 == 1 {
+            duration - phase
+        } else {
+            phase
+        };
+        (self.easing.sample_phase(elapsed, duration), false)
     }
 }
 
@@ -585,6 +609,55 @@ impl FixedStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discrete_timeline_changes_on_the_exact_step() {
+        let timeline = Timeline {
+            duration: Duration::from_secs(1),
+            easing: Easing::Steps(100.try_into().unwrap()),
+            repeat: Repeat::Times(2.try_into().unwrap()),
+            alternate: true,
+            ..Default::default()
+        };
+        let boundary = Duration::from_millis(290);
+        let before = boundary.checked_sub(Duration::from_nanos(1)).unwrap();
+        assert_eq!(timeline.sample(before, false), (0.28, false));
+        assert_eq!(timeline.sample(boundary, false), (0.29, false));
+        let reverse = Duration::from_millis(1710);
+        assert_eq!(timeline.sample(reverse, false), (0.29, false));
+        assert_eq!(
+            timeline.sample(reverse + Duration::from_nanos(1), false),
+            (0.28, false)
+        );
+    }
+
+    #[test]
+    fn motion_samples_exact_boundaries_and_zero_duration() {
+        assert_eq!(Motion::immediate().sample(Duration::ZERO), (1., true));
+        let motion = Motion::new()
+            .duration_ms(1000)
+            .easing(Easing::Steps(100.try_into().unwrap()));
+        for step in 0_u32..=100 {
+            let elapsed = Duration::from_millis(u64::from(step) * 10);
+            assert_eq!(
+                motion.sample(elapsed),
+                (f64::from(step) / 100., step == 100)
+            );
+        }
+        assert_eq!(motion.sample(Duration::MAX), (1., true));
+    }
+
+    #[test]
+    fn long_timeline_stays_below_the_final_step_until_completion() {
+        let timeline = Timeline {
+            duration: Duration::MAX,
+            easing: Easing::Steps(std::num::NonZeroU32::MAX),
+            ..Default::default()
+        };
+        let before = Duration::MAX.checked_sub(Duration::from_nanos(1)).unwrap();
+        assert!(timeline.sample(before, false).0 < 1.);
+        assert_eq!(timeline.sample(Duration::MAX, false), (1., true));
+    }
 
     #[test]
     fn pause_seek_retarget_replay_and_cancel_use_logical_time() {
