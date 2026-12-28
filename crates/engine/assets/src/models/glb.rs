@@ -1,5 +1,5 @@
 use super::*;
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3};
 use gltf::{
     Gltf,
     accessor::{DataType, Dimensions},
@@ -106,13 +106,19 @@ impl StaticModel {
                 return Err("repeated node or cyclic scene".into());
             }
             let transform = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
-            if !transform.is_finite() || !transform.inverse().is_finite() {
+            if !transform.is_finite() {
                 return Err("invalid node transform".into());
             }
+            let inverse = transform.try_inverse().ok_or("invalid node transform")?;
             stack.extend(node.children().map(|child| (child, transform)));
             if let Some(mesh) = node.mesh() {
+                let mesh_transform = MeshTransform {
+                    position: transform,
+                    normal: Mat3::from_mat4(inverse).transpose(),
+                    mirrored: transform.determinant() < 0.,
+                };
                 for primitive in mesh.primitives() {
-                    let part = bake(&primitive, transform, bin, &mut left).map_err(|e| {
+                    let part = bake(&primitive, &mesh_transform, bin, &mut left).map_err(|e| {
                         format!("mesh {} primitive {}: {e}", mesh.index(), primitive.index())
                     })?;
                     model.meshes.push(part);
@@ -123,9 +129,16 @@ impl StaticModel {
         Ok(model)
     }
 }
+
+struct MeshTransform {
+    position: Mat4,
+    normal: Mat3,
+    mirrored: bool,
+}
+
 fn bake(
     p: &gltf::Primitive<'_>,
-    matrix: Mat4,
+    transform: &MeshTransform,
     bin: &[u8],
     left: &mut usize,
 ) -> Result<Mesh, String> {
@@ -166,7 +179,10 @@ fn bake(
         .read_positions()
         .ok_or("invalid positions")?
         .map(|v| {
-            let [x, y, z] = matrix.transform_point3(Vec3::from(v)).to_array();
+            let [x, y, z] = transform
+                .position
+                .transform_point3(Vec3::from(v))
+                .to_array();
             [x, y, z, 0., 0., 0., 0., 0.]
         })
         .collect();
@@ -186,10 +202,9 @@ fn bake(
     {
         return Err("invalid triangle list".into());
     }
-    let mirrored = matrix.determinant() < 0.;
     let normals = reader.read_normals();
     for tri in indices.as_chunks_mut::<3>().0 {
-        if mirrored {
+        if transform.mirrored {
             tri.swap(1, 2)
         }
         if normals.is_none() {
@@ -203,9 +218,8 @@ fn bake(
         }
     }
     if let Some(normals) = normals {
-        let normal_matrix = matrix.inverse().transpose();
         for (v, n) in vertices.iter_mut().zip(normals) {
-            v[3..6].copy_from_slice(&normal_matrix.transform_vector3(n.into()).to_array())
+            v[3..6].copy_from_slice(&(transform.normal * Vec3::from(n)).to_array());
         }
     }
     for v in &mut vertices {
@@ -248,7 +262,7 @@ fn bake(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(index: u8) -> Vec<u8> {
+    fn fixture(index: u8, scale: [f32; 3], normal: Option<[f32; 3]>) -> Vec<u8> {
         let mut bin: Vec<_> = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.]
             .into_iter()
             .flat_map(f32::to_le_bytes)
@@ -261,9 +275,9 @@ mod tests {
             .unwrap();
         let png = bytes.into_inner();
         bin.extend(&png);
-        let root = serde_json::json!({
+        let mut root = serde_json::json!({
           "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
-          "nodes":[{"translation":[2,0,0],"children":[1]},{"scale":[-2,1,1],"mesh":0}],
+          "nodes":[{"translation":[2,0,0],"children":[1]},{"scale":scale,"mesh":0}],
           "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":2},"indices":1,"material":0}]}],
           "materials":[{"alphaMode":"MASK","doubleSided":true,"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],
           "textures":[{"source":0}],"images":[{"bufferView":3,"mimeType":"image/png"}],
@@ -273,6 +287,30 @@ mod tests {
           {"bufferView":1,"componentType":5121,"count":3,"type":"SCALAR"},
           {"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}]
         });
+        if let Some(normal) = normal {
+            // Rotate X to Y, Y to Z and Z to X after scaling. A diagonal
+            // transform alone cannot distinguish inverse from inverse transpose.
+            root["nodes"][1]["rotation"] = serde_json::json!([0.5, 0.5, 0.5, 0.5]);
+            bin.resize(bin.len().next_multiple_of(4), 0);
+            let offset = bin.len();
+            for _ in 0..3 {
+                bin.extend(normal.into_iter().flat_map(f32::to_le_bytes));
+            }
+            root["buffers"][0]["byteLength"] = bin.len().into();
+            root["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "buffer":0,"byteOffset":offset,"byteLength":36
+                }));
+            root["accessors"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "bufferView":4,"componentType":5126,"count":3,"type":"VEC3"
+                }));
+            root["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = 3.into();
+        }
         let mut json = serde_json::to_vec(&root).unwrap();
         json.resize(json.len().next_multiple_of(4), b' ');
         bin.resize(bin.len().next_multiple_of(4), 0);
@@ -289,7 +327,7 @@ mod tests {
 
     #[test]
     fn baked_mirror_preserves_winding_and_texture() {
-        let model = StaticModel::from_glb(&fixture(2)).unwrap();
+        let model = StaticModel::from_glb(&fixture(2, [-2., 1., 1.], None)).unwrap();
         let mesh = &model.meshes[0];
         assert_eq!(mesh.indices, [0, 2, 1]);
         assert_eq!(mesh.vertices[0], [2., 0., 0., 0., 0., 1., 0., 0.]);
@@ -299,8 +337,27 @@ mod tests {
     }
 
     #[test]
+    fn supplied_normals_use_inverse_transpose_and_ignore_translation() {
+        let bytes = fixture(2, [-2., 1., 1.], Some([0.6, 0.8, 0.]));
+        let model = StaticModel::from_glb(&bytes).unwrap();
+        let expected = Vec3::new(0., -0.3, 0.8).normalize();
+        for vertex in &model.meshes[0].vertices {
+            assert!(Vec3::from_slice(&vertex[3..]).abs_diff_eq(expected, 1e-6));
+        }
+    }
+
+    #[test]
+    fn singular_node_is_rejected_even_without_supplied_normals() {
+        let bytes = fixture(2, [1., 0., 1.], None);
+        assert_eq!(
+            StaticModel::from_glb(&bytes).unwrap_err(),
+            "invalid node transform"
+        );
+    }
+
+    #[test]
     fn bad_index_and_truncated_files_fail() {
-        let bytes = fixture(3);
+        let bytes = fixture(3, [-2., 1., 1.], None);
         for end in 0..=bytes.len() {
             assert!(StaticModel::from_glb(&bytes[..end]).is_err());
         }

@@ -141,7 +141,7 @@ impl Transform3 {
             return Ok(to);
         }
         Self::checked(
-            self.offset * (1. - t) + to.offset * t,
+            self.offset.lerp(to.offset, t),
             self.rotation.slerp(to.rotation, t),
             (self.scale.ln() * (1. - t) + to.scale.ln() * t).exp(),
         )
@@ -255,6 +255,26 @@ mod tests {
                 .compose(translation(f64::MAX))
                 .is_err()
         );
+    }
+    #[test]
+    fn interpolation_avoids_overflow_between_opposite_translations() {
+        let midpoint = translation(f64::MAX)
+            .interpolate(translation(-f64::MAX), 0.5)
+            .unwrap();
+        assert_eq!(midpoint.position(), [0.; 3]);
+    }
+    #[test]
+    fn display_angles_preserve_orientation_near_vertical_pitch() {
+        for pitch in [-90., -89.9, 89.9, 90.] {
+            let pose = Transform3::new([0.; 3], [37., pitch, -28.], 1., [0.; 3]).unwrap();
+            // The display adapter stores degrees as f32. Compare axes since
+            // different yaw and roll pairs can describe the same orientation.
+            let angles = pose.angles().map(|angle| f64::from(angle as f32));
+            let restored = Transform3::new([0.; 3], angles, 1., [0.; 3]).unwrap();
+            for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
+                assert!(pose.point(axis).abs_diff_eq(restored.point(axis), 1e-6));
+            }
+        }
     }
     #[test]
     fn ray_distances_and_pixels() {

@@ -140,7 +140,7 @@ impl Animation3 {
             let Some(t) = elapsed.checked_sub(s.start) else {
                 continue;
             };
-            let p = if s.motion.duration_ms == 0 {
+            let p = if t >= Duration::from_millis(s.motion.duration_ms.into()) {
                 1.
             } else {
                 s.motion
@@ -150,12 +150,15 @@ impl Animation3 {
             pose = pose.compose(Transform3::new(
                 if s.path.len() < 2 {
                     [0.; 3]
+                } else if p == 1. {
+                    // A large penultimate offset can round away the final waypoint.
+                    s.path[s.path.len() - 1]
                 } else {
                     let segment = p * (s.path.len() - 1) as f64;
                     let i = (segment as usize).min(s.path.len() - 2);
-                    std::array::from_fn(|a| {
-                        s.path[i][a] + (s.path[i + 1][a] - s.path[i][a]) * (segment - i as f64)
-                    })
+                    DVec3::from(s.path[i])
+                        .lerp_monotonic(s.path[i + 1].into(), segment - i as f64)
+                        .to_array()
                 },
                 s.degrees.map(|x| x * p),
                 s.scale.powf(p),
@@ -163,6 +166,31 @@ impl Animation3 {
             )?)?;
         }
         Ok(pose)
+    }
+}
+
+#[test]
+fn path_interpolates_each_segment_and_preserves_stationary_axes() {
+    let path = follow_path([[0.1, 2., -1.], [0.1, 6., 3.]])
+        .motion(Motion::ease_out_ms(100).easing(forma_motion::Easing::Linear));
+    let position = |ms| path.sample(Duration::from_millis(ms)).unwrap().position();
+    assert_eq!(position(25), [0.05, 1., -0.5]);
+    assert_eq!(position(50), [0.1, 2., -1.]);
+    assert_eq!(position(75), [0.1, 4., 1.]);
+    assert_eq!(position(100), [0.1, 6., 3.]);
+    for ms in 51..100 {
+        assert_eq!(position(ms)[0], 0.1);
+    }
+}
+
+#[test]
+fn completed_path_lands_exactly_on_its_final_waypoint() {
+    let last = [1., 0.1, -0.1];
+    let path = follow_path([[1e16, 1., -1.], last])
+        .motion(Motion::ease_out_ms(1001).easing(forma_motion::Easing::Linear));
+    for ms in [1001, 1500] {
+        let pose = path.sample(Duration::from_millis(ms)).unwrap();
+        assert_eq!(pose.position(), last);
     }
 }
 
