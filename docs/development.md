@@ -95,6 +95,8 @@ The [CI workflow](../.github/workflows/ci.yml) runs on pull requests, pushes to 
 
 Before publishing, inspect `git status --short`, run `cargo audit` with an up-to-date RustSec database, and review the [third-party notices](../THIRD_PARTY_NOTICES.md). Build in a clean checkout to keep old artifacts out of the release. The packaging commands remap workspace, home and Cargo cache paths in compiler diagnostics embedded in the outputs. Check binaries and decoded WASM for any remaining local paths, especially when using custom build flags. Verify [plugin installation](../examples/demo/README.md#install-on-pumpkin) against the matching Pumpkin build.
 
+On macOS, `package` sets the install name of each plugin and shared host at link time. Run `otool -D dist/demo/libforma_demo.dylib` to check that the second line reads `@rpath/libforma_demo.dylib`. The install name should contain only `@rpath/` and the filename.
+
 ### Locale profiles
 
 The [profile table](../crates/engine/i18n-macros/src/profiles.tsv) contains CLDR-derived formatting data from ICU 78.3. The [catalog compiler](../crates/engine/i18n-macros/src/lib.rs) reads it directly. When updating it, compare the affected locales against the new ICU release, split rows when language settings diverge, and record the new source version here and in the [notices](../THIRD_PARTY_NOTICES.md).

@@ -92,6 +92,17 @@ impl Plugin {
                 cfg,
             ],
         )?;
+        // The Darwin linker defaults LC_ID_DYLIB to the absolute output path.
+        // Set the ID at link time so the generated signature stays valid.
+        let macos = match std::env::var("CARGO_BUILD_TARGET").as_deref() {
+            Ok("host-tuple") | Err(_) => cfg!(target_os = "macos"),
+            Ok(target) => target.ends_with("-apple-darwin"),
+        };
+        if macos {
+            command
+                .arg("-Clink-arg=-install_name")
+                .arg(format!("-Clink-arg=@rpath/lib{}.dylib", self.spec.target));
+        }
         command
             .env("FORMA_BUNDLED", "1")
             .env(
@@ -438,6 +449,46 @@ fn same_library(source: &Path, destination: &Path) -> io::Result<bool> {
             return Ok(false);
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn plugin_install_name_uses_the_library_target_without_the_build_directory()
+-> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let manifest = dir.path().join("Cargo.toml");
+    fs::write(
+        &manifest,
+        r#"[workspace]
+[package]
+name = "sample-plugin"
+version = "0.1.0"
+edition = "2024"
+[lib]
+name = "custom_plugin"
+path = "lib.rs"
+crate-type = ["cdylib"]
+"#,
+    )?;
+    fs::write(dir.path().join("lib.rs"), "")?;
+    let mut plugin = Plugin::new(manifest, "sample-plugin").target("custom_plugin");
+    plugin.use_caller_target_dir = true;
+    let hash = "0123456789abcdef0123456789abcdef01234567".parse()?;
+    let library = plugin.build(Role::Shared, hash, Some(&dir.path().join("target")))?;
+    let output = std::process::Command::new("otool")
+        .arg("-D")
+        .arg(library)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "otool failed with {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::str::from_utf8(&output.stdout)?.lines().nth(1),
+        Some("@rpath/libcustom_plugin.dylib")
+    );
+    Ok(())
 }
 
 #[test]
