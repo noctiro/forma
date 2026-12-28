@@ -1,4 +1,4 @@
-//! Minecraft Java 26.4 font advances. The built-in pages contain numbers only.
+//! Minecraft Java 26.4 and 26.4.1 font advances. The built-in pages contain numbers only.
 use forma_model::EngineError;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
@@ -194,7 +194,7 @@ struct FontData {
 pub struct NativeFonts(Option<Arc<FontData>>);
 
 fn invalid() -> EngineError {
-    EngineError::Field("invalid native font metrics for Java 26.4".into())
+    EngineError::Field("invalid native font metrics for Java 26.4 or 26.4.1".into())
 }
 impl TryFrom<Option<Arc<FontData>>> for NativeFonts {
     type Error = EngineError;

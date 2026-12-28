@@ -263,7 +263,7 @@ Native text follows its layer position. Use baked fonts for text inside an opaci
 
 ### External native fonts
 
-A pack has one immutable `NativeFonts` configuration. The default uses Minecraft Java 26.4 advances for both `Font::Native` and `Font::Uniform`. The layout engine carries 16 fractional bits through wrapping and inline spans. The encoder aligns each origin to the nearest half pixel on a HUD or 1/32 pixel on a flat surface. Client-side glyph appearance still depends on the enabled packs. The offline preview draws its own glyphs with the configured advances.
+A pack has one immutable `NativeFonts` configuration. The default uses the advance widths shared by Minecraft Java 26.4 and 26.4.1 for `Font::Native` and `Font::Uniform`. The layout engine carries 16 fractional bits through wrapping and inline spans. The encoder aligns each origin to the nearest half pixel on a HUD or 1/32 pixel on a flat surface. Client-side glyph appearance still depends on the enabled packs. The offline preview draws its own glyphs with the configured advances.
 
 For a custom client font, place a small JSON configuration beside the source pack. The following example measures `assets/example/font/menu.json`, leaves Uniform at its vanilla setting and overrides the regular advance and bold increment of one symbol.
 
@@ -274,7 +274,7 @@ For a custom client font, place a small JSON configuration beside the source pac
 }
 ```
 
-Run `cargo xtask native-fonts import example.zip fonts.json menu.fonts`. A directory containing `assets/` also works. Repeat with `--check` to detect stale measurements. Set `uniform` for a second font ID. Omit either ID to apply measurements directly to its built-in providers. The optional `japanese` and `force_uniform` flags select provider filters at import time. The Japanese option also accounts for the five code points that differ in the Java 26.4 fallback font. Keep the source pack and client settings consistent with the measured inputs. Overrides correct measurements only and cannot change how the client draws a glyph.
+Run `cargo xtask native-fonts import example.zip fonts.json menu.fonts`. A directory containing `assets/` also works. Repeat with `--check` to detect stale measurements. Set `uniform` for a second font ID. Omit either ID to apply measurements directly to its built-in providers. The optional `japanese` and `force_uniform` flags select provider filters at import time. The Japanese option also accounts for the five code points that differ in the vanilla fallback font. Keep the source pack and client settings consistent with the measured inputs. Overrides correct measurements only and cannot change how the client draws a glyph.
 
 The importer follows reference order and reads space, bitmap, unihex and TTF providers. References without a namespace use `minecraft`. The first provider for each character wins. Shared references are resolved once per face and cycles fail the import. For TTF, install a C compiler, pkg-config and FreeType development files. The importer builds a small FreeType reader in a temporary directory once per import. The default pack, other provider types and the game server have no such dependency. A missing resource or unsupported provider fails the import.
 

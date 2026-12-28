@@ -1,4 +1,4 @@
-//! Offline Minecraft Java 26.4 native font importer. No font parsing runs on a server.
+//! Offline Minecraft Java native font importer. No font parsing runs on a server.
 use anyhow::{Context, Result, bail, ensure};
 pub use forma_projection::native_metrics::{FontFace, GlyphMetrics, NativeFonts};
 use serde_json::Value;
@@ -294,22 +294,32 @@ impl Import {
     }
 }
 
-/// Regenerate the compact 26.4 font pages. No client textures are embedded.
+fn vanilla_index(files: &mut Files, assets: &Path) -> Result<Value> {
+    let version: Value = serde_json::from_slice(&files.get("version.json")?)?;
+    // Both releases ship the same font providers and use asset index 36.
+    ensure!(
+        matches!(version["id"].as_str(), Some("26.4" | "26.4.1")),
+        "expected Minecraft 26.4 or 26.4.1"
+    );
+    let index = fs::read(assets.join("indexes/36.json")).context("reading asset index 36")?;
+    Ok(serde_json::from_slice(&index)?)
+}
+
+/// Regenerate the font pages shared by Java 26.4 and 26.4.1.
 /// # Errors
-/// Requires the vanilla 26.4 client archive and the matching assets directory.
+/// Requires either supported client archive and its matching assets directory.
 pub fn vanilla(jar: &Path, assets: &Path) -> Result<Vec<u8>> {
-    let index = serde_json::from_slice(&fs::read(assets.join("indexes/36.json"))?)?;
+    let mut files = Files::open(jar)?;
+    let index = vanilla_index(&mut files, assets)?;
     let mut src = Source {
         ft: freetype::FreeType::default(),
-        files: Files::open(jar)?,
+        files,
         vanilla: Some((assets.into(), index)),
         digest: Sha1::new(),
         seen: BTreeMap::new(),
         japanese: false,
         uniform: false,
     };
-    let version: Value = serde_json::from_slice(&src.files.get("version.json")?)?;
-    ensure!(version["id"] == "26.4", "expected Minecraft 26.4");
     let mut pages = BTreeMap::<[u8; 256], u16>::new();
     let mut indices = Vec::new();
     let mut values = Vec::new();
@@ -359,6 +369,25 @@ pub fn vanilla(jar: &Path, assets: &Path) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_verified_clients_share_vanilla_index_36() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::create_dir(root.join("indexes"))?;
+        let index = serde_json::json!({"objects": {}});
+        fs::write(root.join("indexes/36.json"), serde_json::to_vec(&index)?)?;
+        let mut files = Files::open(root)?;
+        for id in ["26.4", "26.4.1"] {
+            fs::write(root.join("version.json"), format!(r#"{{"id":"{id}"}}"#))?;
+            assert_eq!(vanilla_index(&mut files, root)?, index);
+        }
+        for version in [r#"{"id":"26.4.2"}"#, "{}"] {
+            fs::write(root.join("version.json"), version)?;
+            assert!(vanilla_index(&mut files, root).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn references_filters_and_explicit_overrides_follow_provider_order() -> Result<()> {

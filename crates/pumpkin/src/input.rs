@@ -202,7 +202,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn multi_field_form_encodes_all_26_4_inputs_and_decodes_response() {
+    fn multi_field_form_encodes_all_input_types_and_decodes_response() {
         let form = NativeForm::new("Guild Settings")
             .text("name", "Name", "Alpha", 16)
             .toggle("public", "Public", true)

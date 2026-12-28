@@ -134,7 +134,7 @@ fn subtitles_match_pumpkin_for_pointer_focus_press_and_clear() {
         color::{ARGBColor, RGBColor},
     };
     use std::io::Cursor;
-    let version = &JavaMinecraftVersion::V_26_4;
+    let version = &pumpkin_data::packet::CURRENT_MC_VERSION;
     let cursor = Some(CursorMark::new(
         [959., 539.],
         forma_model::CursorIcon::Arrow,

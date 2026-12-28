@@ -4,7 +4,7 @@ use crate::{EngineError, Fx};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Native Minecraft 26.4 dialog input field descriptor.
+/// Native Minecraft Java dialog input field descriptor.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum FormField {

@@ -1,11 +1,11 @@
 use crate::{Error, PageId, dialog::dialog_list, screen::draw};
 use forma_model::Rect;
 use forma_render::{CanvasFrame, NativeDialogFrame};
+use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_protocol::{
     ClientPacket, IdOr,
     java::client::{dialog::DialogNBT, play::CPlayShowDialog},
 };
-use pumpkin_util::version::JavaMinecraftVersion;
 
 /// Encode the HUD title and return the packet data length in bytes.
 ///
@@ -14,7 +14,7 @@ use pumpkin_util::version::JavaMinecraftVersion;
 /// Returns [`Error::PacketEncoding`] if Java packet serialization fails.
 pub fn canvas_packet_bytes<A>(frame: &CanvasFrame<A>) -> Result<usize, Error> {
     let mut bytes = Vec::new();
-    draw::title(frame.stream()).write_packet_data(&mut bytes, &JavaMinecraftVersion::V_26_4)?;
+    draw::title(frame.stream()).write_packet_data(&mut bytes, &CURRENT_MC_VERSION)?;
     Ok(bytes.len())
 }
 
@@ -34,7 +34,7 @@ pub fn subtitle_packet_bytes(
         pressed,
     };
     let mut bytes = Vec::new();
-    overlay.write_packet_data(&mut bytes, &JavaMinecraftVersion::V_26_4)?;
+    overlay.write_packet_data(&mut bytes, &CURRENT_MC_VERSION)?;
     Ok(bytes.len())
 }
 
@@ -47,6 +47,6 @@ pub fn native_dialog_packet_bytes<A>(frame: &NativeDialogFrame<A>) -> Result<usi
     let body = dialog_list(frame, PageId(u64::MAX));
     let mut bytes = Vec::new();
     CPlayShowDialog::new(IdOr::Value(DialogNBT::from_nbt(&body)))
-        .write_packet_data(&mut bytes, &JavaMinecraftVersion::V_26_4)?;
+        .write_packet_data(&mut bytes, &CURRENT_MC_VERSION)?;
     Ok(bytes.len())
 }

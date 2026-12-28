@@ -2,7 +2,7 @@ use crate::{
     Bundle, Plugin, PreviewExport, cargo,
     package::{Libraries, Output, validate_index},
 };
-use forma_assets::{Atlas, GlyphIndex};
+use forma_assets::{Atlas, GlyphIndex, MINECRAFT_VERSION};
 use forma_preview::{
     Coverage, PreviewApp, PreviewBundle, PreviewSession, ServerConfig, Workbench, serve,
 };
@@ -147,7 +147,10 @@ where
 
     /// List the commands available for this project configuration.
     pub fn help_text(&self) -> String {
-        let mut lines = vec![format!("{} · Minecraft Java Edition 26.4", self.name)];
+        let mut lines = vec![format!(
+            "{} · Minecraft Java Edition {MINECRAFT_VERSION}",
+            self.name
+        )];
         if self.preview.is_some() {
             lines.push("  preview [--port PORT]          Start the live browser workbench".into());
         }

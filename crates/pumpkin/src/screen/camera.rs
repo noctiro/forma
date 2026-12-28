@@ -62,7 +62,7 @@ impl Camera {
         })
     }
 
-    // Java 26.4 renders hands even with a detached camera. Only change the
+    // The Java client renders hands even with a detached camera. Only change the
     // local game controller so left clicks use SPECTATOR_ACTION without swinging.
     pub fn sync_mode(&mut self, player: &Player) -> Result<(), Error> {
         let mode = player.gamemode.load();

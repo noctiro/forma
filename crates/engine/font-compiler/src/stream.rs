@@ -255,7 +255,7 @@ impl GlyphStream {
         ComponentSize::of(&self.runs).bytes()
     }
 
-    /// Number of bytes written for the Java 26.4 HUD title's unnamed NBT component.
+    /// Number of bytes written for the Java HUD title's unnamed NBT component.
     /// This excludes the packet ID and Minecraft's outer transport framing.
     pub fn title_nbt_bytes(&self) -> usize {
         fn string_bytes(name: &str, bytes: usize) -> usize {

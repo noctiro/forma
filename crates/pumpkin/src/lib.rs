@@ -87,7 +87,7 @@ pub mod prelude {
     pub use ::forma::prelude::*;
 }
 
-/// Wire-serialized Java 26.4 packet size helpers for budget verification in plugin tests.
+/// Packet size helpers for testing budgets with Pumpkin's current Java protocol.
 pub mod diagnostics;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

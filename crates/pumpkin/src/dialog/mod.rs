@@ -162,8 +162,8 @@ mod tests {
     use forma_model::{Node, Style};
     use forma_render::LINE_HEIGHT;
     use forma_render::{Atlas, Engine, NativeDialogFrame, NativeDialogSpec};
+    use pumpkin_data::packet::CURRENT_MC_VERSION;
     use pumpkin_protocol::ClientPacket;
-    use pumpkin_util::version::JavaMinecraftVersion;
 
     #[test]
     fn timed_exit_stays_on_canvas_and_ordinary_clicks_follow_interaction_revision() {
@@ -382,7 +382,7 @@ mod tests {
         let packet = CPlayShowDialog::new(IdOr::Value(DialogNBT::from_nbt(&dialog)));
         let mut bytes = Vec::new();
         packet
-            .write_packet_data(&mut bytes, &JavaMinecraftVersion::V_26_4)
+            .write_packet_data(&mut bytes, &CURRENT_MC_VERSION)
             .unwrap();
         assert_eq!(&bytes[..2], &[0, 10]);
         let mut reader =

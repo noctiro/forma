@@ -70,7 +70,7 @@ mod native_pack_tests {
         let fonts = config.extract(temp.path())?;
         let mut atlas = Atlas::with_native_fonts(fonts.clone());
         let dir = temp.path().join("export");
-        atlas.export(&dir, [104, 0])?;
+        atlas.export(&dir, forma_assets::RESOURCE_PACK_FORMAT)?;
         let archive = dir.join("forma.zip");
         let lock = fs::read(dir.join("asset-lock.json"))?;
         verify_pack(&archive, lock.as_slice())?;

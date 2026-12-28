@@ -177,6 +177,24 @@ mod tests {
     use crate::Error;
 
     #[test]
+    fn client_resources_target_pumpkins_java_release() {
+        use pumpkin_data::{game_version, packet::CURRENT_MC_VERSION};
+
+        // Keep the standalone pack builder independent of the server crates.
+        assert_eq!(
+            forma_assets::MINECRAFT_VERSION,
+            CURRENT_MC_VERSION.to_string()
+        );
+        assert_eq!(
+            forma_assets::RESOURCE_PACK_FORMAT.map(i32::from),
+            [
+                game_version::RESOURCE_PACK_FORMAT_MAJOR,
+                game_version::RESOURCE_PACK_FORMAT_MINOR,
+            ]
+        );
+    }
+
+    #[test]
     fn sharing_requires_the_same_pack_and_delivery() -> Result<(), Error> {
         let hash = "0123456789abcdef0123456789abcdef01234567";
         let bytes = crate::forma::assets::Atlas::default().index().encode()?;

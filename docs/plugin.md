@@ -12,7 +12,8 @@ If the plugin loads but the UI is missing, start with [troubleshooting](#trouble
 
 ## Build requirements
 
-- Target **Minecraft Java 26.4** and Pumpkin 0.3.1 as pinned in the workspace [`Cargo.toml`](../Cargo.toml).
+- Use **Minecraft Java 26.4.1** (protocol 779) with the [pinned Pumpkin 0.3.1 build](../Cargo.toml). Older clients need a compatible protocol translator.
+- Rebuild the native plugins and any shared host for Pumpkin plugin API 17. Pumpkin rejects libraries built for a different API version.
 - Use the [same Rust toolchain](../rust-toolchain.toml), operating system and architecture for Pumpkin and its native plugins.
 - The following steps assume sibling directories named `forma/` and `my-plugin/`. Run the commands from `my-plugin/`.
 
@@ -163,3 +164,4 @@ A configured URL takes precedence over all local policies. The player has a 60-s
 | A new screen loses its settings | Reuse the player's `ProgramHost`. Each call to `ui.program(...)` creates a fresh model. |
 | A world panel is visible but cannot be clicked | Check facing, reach, obstructions and operator permissions. Only a fixed panel accepts input. |
 | A shared plugin cannot attach | Install the host and every participating library from one shared bundle and give them the same pack delivery configuration. |
+| Pumpkin reports `CommandsResident` on unload | Pumpkin 0.3.1 disables the commands but keeps their native library in memory. Stop the server before replacing the library and restart it to load the new build. |

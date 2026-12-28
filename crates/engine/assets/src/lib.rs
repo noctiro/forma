@@ -40,6 +40,11 @@ pub use positioning::{
     RunFont, VectorSupport, flat_carrier_ascent, flat_carrier_slot, spaces,
 };
 
+/// Minecraft Java Edition release targeted by the generated client resources.
+pub const MINECRAFT_VERSION: &str = "26.4.1";
+/// Major and minor format of the default client and HUD resource packs.
+pub const RESOURCE_PACK_FORMAT: [u16; 2] = [104, 0];
+
 /// First private-use character reserved for allocated bitmap glyphs.
 pub const GLYPH_START: u32 = 0xe100;
 /// Maximum glyph count before the private-use range is exhausted.

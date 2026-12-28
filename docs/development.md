@@ -103,7 +103,7 @@ Keep 13 tab-separated fields per row in this order — space-separated locale ke
 
 ### Native fonts
 
-Native layout uses the checked-in [Java 26.4 advances](../crates/engine/projection/src/native-26.4.bin). Run `cargo xtask native-fonts vanilla <client.jar> <assets> --check` against a local Java 26.4 installation to verify the file. The assets directory must contain `indexes/36.json` and the corresponding objects. Omit `--check` to regenerate it. The two Unicode page directories share identical pages. Each entry stores the regular width and the choice of a half-pixel or whole-pixel bold increment. Missing characters use the client missing-glyph advance.
+Minecraft Java 26.4 and 26.4.1 produce identical [native font advances](../crates/engine/projection/src/native-26.4.bin). Run `cargo xtask native-fonts vanilla <client.jar> <assets> --check` against either local installation to verify the file. The assets directory must contain `indexes/36.json` and the corresponding objects. Omit `--check` to regenerate it. The two Unicode page directories share identical pages. Each entry stores the regular width and the choice of a half-pixel or whole-pixel bold increment. Missing characters use the client missing-glyph advance.
 
 The [offline importer](../crates/native-fonts/) reads third-party providers and writes a [per-pack configuration](rendering.md#external-native-fonts). The server and WebAssembly player only read the measured data. During distribution, the verifier checks the final ZIP's positioning commands and reference order against the asset index.
 

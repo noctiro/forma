@@ -85,7 +85,7 @@ pub struct PlayerProfile {
     pub name: Option<String>,
 }
 
-/// Vanilla Minecraft 26.4 native text-component object assets (`atlas/sprite` or `player` head).
+/// Minecraft Java text-component object assets (`atlas/sprite` or `player` head).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum NativeAsset {
     /// A sprite rendered from a client texture atlas.

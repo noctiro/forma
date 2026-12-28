@@ -1,4 +1,4 @@
-use super::{Atlas, GLYPH_START, Glyph, PackHash, spaces};
+use super::{Atlas, GLYPH_START, Glyph, PackHash, RESOURCE_PACK_FORMAT, spaces};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::{
@@ -117,7 +117,7 @@ impl<'a> PreparedPack<'a> {
     ///
     /// Reports archive encoding, output path and staging I/O errors.
     pub fn stage_hud_archive(self, directory: &Path) -> io::Result<StagedPack<'a>> {
-        self.stage(directory, [104, 0], Output::HudArchive)
+        self.stage(directory, RESOURCE_PACK_FORMAT, Output::HudArchive)
     }
 
     /// Stage just the client ZIP, including HUD shaders, for an embedded runtime.
@@ -126,7 +126,7 @@ impl<'a> PreparedPack<'a> {
     ///
     /// Reports archive encoding, output path and staging I/O errors.
     pub fn stage_client_archive(self, directory: &Path) -> io::Result<StagedPack<'a>> {
-        self.stage(directory, [104, 0], Output::ClientArchive)
+        self.stage(directory, RESOURCE_PACK_FORMAT, Output::ClientArchive)
     }
 }
 
@@ -804,11 +804,11 @@ mod tests {
         atlas
             .prepare_pack()?
             .with_assets(assets)
-            .stage_sources(dir.path(), [104, 0])?
+            .stage_sources(dir.path(), RESOURCE_PACK_FORMAT)?
             .publish()?;
         let source = dir.path().join("pack/assets/demo").join(path);
         assert_eq!(fs::read(&source)?, b"{}");
-        Atlas::default().export(dir.path(), [104, 0])?;
+        Atlas::default().export(dir.path(), RESOURCE_PACK_FORMAT)?;
         assert!(!source.exists());
         let mut atlas = Atlas::default();
         for path in ["font/ui.json", "font", "font/ui.json/extra"] {
@@ -870,7 +870,7 @@ mod tests {
     fn archive_and_plugin_publish_together_without_unpacked_sources() -> io::Result<()> {
         let output = tempfile::tempdir()?;
         let reference = tempfile::tempdir()?;
-        let expected = Atlas::default().export(reference.path(), [104, 0])?;
+        let expected = Atlas::default().export(reference.path(), RESOURCE_PACK_FORMAT)?;
         let path = output.path();
         let plugin = Path::new("libforma_demo.so");
         let source = reference.path().join(plugin);
@@ -878,13 +878,13 @@ mod tests {
         fs::write(path.join("forma.zip"), b"old pack")?;
         let mut atlas = Atlas::default();
         {
-            let mut release = atlas.stage_archive(path, [104, 0])?;
+            let mut release = atlas.stage_archive(path, RESOURCE_PACK_FORMAT)?;
             assert!(release.copy(plugin, &source).is_err());
         }
         assert_eq!(fs::read(path.join(plugin))?, b"old plugin");
         assert_eq!(fs::read(path.join("forma.zip"))?, b"old pack");
         fs::write(&source, b"new plugin")?;
-        let mut release = atlas.stage_archive(path, [104, 0])?;
+        let mut release = atlas.stage_archive(path, RESOURCE_PACK_FORMAT)?;
         release.copy(plugin, &source)?;
         assert_eq!(release.publish()?, expected);
         assert_eq!(fs::read(path.join(plugin))?, b"new plugin");
@@ -910,7 +910,7 @@ mod tests {
             forma_projection::StaticLayer::bake(&target, vec![])?,
         )?;
         atlas.enable_vectors(crate::VectorSupport::all())?;
-        atlas.export(path, [104, 0])?;
+        atlas.export(path, RESOURCE_PACK_FORMAT)?;
         let marker = path.join("pack/forma.index.sha1");
         let generated = path.join("pack/assets/forma/font/vf2/9.json");
         let edited = path.join("pack/assets/forma/font/vh2/0.json");
@@ -920,7 +920,7 @@ mod tests {
         changed[0] ^= 1;
         fs::write(&private, b"custom")?;
         let mut plain = Atlas::default();
-        let stage = plain.stage_export(path, [104, 0])?;
+        let stage = plain.stage_export(path, RESOURCE_PACK_FORMAT)?;
         assert!(marker.exists() && generated.exists());
         fs::write(&edited, &changed)?;
         stage.publish()?;
@@ -946,14 +946,14 @@ mod tests {
         for name in existing {
             fs::write(path.join(name), name).unwrap();
         }
-        assert!(atlas.export(path, [104, 0]).is_err());
+        assert!(atlas.export(path, RESOURCE_PACK_FORMAT).is_err());
         assert_eq!(atlas.published(), None);
         for name in existing {
             assert_eq!(fs::read_to_string(path.join(name)).unwrap(), name);
         }
         assert!(!path.join("pack").join(FONT).exists());
         fs::remove_dir(path.join("forma.zip.sha1")).unwrap();
-        let hash = atlas.export(path, [104, 0]).unwrap();
+        let hash = atlas.export(path, RESOURCE_PACK_FORMAT).unwrap();
         assert_eq!(
             fs::read_to_string(path.join("forma.zip.sha1")).unwrap(),
             hash.to_string()
@@ -967,7 +967,7 @@ mod tests {
         let mut atlas = Atlas::default();
         fs::write(path.join("asset-lock.json"), b"old lock").unwrap();
         fs::write(path.join("obsolete"), b"old file").unwrap();
-        let mut stage = atlas.stage_export(path, [104, 0]).unwrap();
+        let mut stage = atlas.stage_export(path, RESOURCE_PACK_FORMAT).unwrap();
         stage.remove(Path::new("obsolete")).unwrap();
         stage.write(Path::new("preview.json"), b"preview").unwrap();
         fs::remove_file(stage.files[Path::new("preview.json")].as_ref().unwrap()).unwrap();
@@ -978,7 +978,7 @@ mod tests {
         assert!(!path.join("forma.zip").exists());
         assert!(!path.join("forma.zip.sha1").exists());
         assert!(!path.join("pack").join(FONT).exists());
-        atlas.export(path, [104, 0]).unwrap();
+        atlas.export(path, RESOURCE_PACK_FORMAT).unwrap();
     }
 
     #[test]
@@ -990,11 +990,11 @@ mod tests {
         fs::write(&archive, b"previous").unwrap();
         fs::create_dir(&lock).unwrap();
         let mut atlas = Atlas::default();
-        assert!(atlas.export(path, [104, 0]).is_err());
+        assert!(atlas.export(path, RESOURCE_PACK_FORMAT).is_err());
         assert_eq!(fs::read(&archive).unwrap(), b"previous");
         assert_eq!(atlas.published(), None);
         fs::remove_dir(lock).unwrap();
-        let hash = atlas.export(path, [104, 0]).unwrap();
+        let hash = atlas.export(path, RESOURCE_PACK_FORMAT).unwrap();
         assert_eq!(atlas.published(), Some(hash));
         let digest = Sha1::digest(fs::read(archive).unwrap());
         assert_eq!(hash, PackHash(digest.into()));
