@@ -79,7 +79,7 @@ unwrap_used = "deny"
 [workspace.dependencies]
 forma-motion = { path = "crates/engine/motion" }
 forma-spatial = { path = "crates/engine/spatial" }
-glam = "0.25"
+glam = "0.34.4"
 forma-native-fonts = { path = "crates/native-fonts" }
 anyhow = "1.0.105"
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
@@ -91,7 +91,7 @@ futures-channel = "0.3.34"
 futures-util = "0.3.34"
 gloo-net = { version = "0.8.0", default-features = false, features = ["http"] }
 hashbrown = { version = "0.17.2", default-features = false }
-js-sys = "0.3.107"
+js-sys = "0.3.108"
 leptos = { version = "0.8.23", default-features = false }
 miniz_oxide = "0.9.1"
 png = "0.18.1"
@@ -101,20 +101,20 @@ rustc-hash = "2.1.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = { version = "0.11.0", default-features = false }
-smallvec = "1.16.6"
+smallvec = "1.16.7"
 smol_str = { version = "0.3.7", default-features = false, features = ["serde"] }
 tempfile = "3.27.0"
-thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt-multi-thread"] }
 url = "2.5.9"
-uuid = { version = "1.29.3", features = ["v4"] }
-wasm-bindgen = "=0.2.130"
-wasm-bindgen-futures = "0.4.80"
-wasm-bindgen-cli-support = "=0.2.130"
+uuid = { version = "1.30.0", features = ["v4"] }
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4.81"
+wasm-bindgen-cli-support = "=0.2.131"
 wasmparser = { version = "0.264.0", default-features = false, features = ["std", "validate"] }
-web-sys = "0.3.107"
+web-sys = "0.3.108"
 zeno = "0.3.3"
-zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 pumpkin-world = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
 pumpkin-data = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.3.1+26.4.1-26.70" }
@@ -130,9 +130,9 @@ fluent-syntax = "0.12.0"
 icu_locale_core = { version = "2.4.0", features = ["alloc"] }
 intl_pluralrules = "7.0.2"
 proc-macro-crate = "3.5.0"
-proc-macro2 = "1.0.107"
+proc-macro2 = "1.0.112"
 quote = "1.0.47"
-syn = { version = "3.0.10", features = ["parsing"] }
+syn = { version = "3.0.11", features = ["parsing"] }
 unic-langid = "0.9.6"
 unicode-bidi = "0.3.18"
 unicode-segmentation = "1.14.0"

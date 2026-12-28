@@ -175,7 +175,7 @@ impl Channel {
             let point = track
                 .from
                 .point(track.pivot)
-                .lerp(track.target.point(track.pivot), progress);
+                .lerp_monotonic(track.target.point(track.pivot), progress);
             pose = Transform3::checked(
                 point - pose.rotation * (track.pivot * pose.scale),
                 pose.rotation,
@@ -712,6 +712,30 @@ impl SpatialInstance {
             });
         }
         Ok(&self.dirty)
+    }
+}
+
+#[test]
+fn pivot_does_not_move_along_an_unchanged_axis() {
+    let mut node = Placement {
+        pivot: [0.1, 0., 0.],
+        parent: None,
+        key: None,
+        identity: None,
+        layout: Transform3::IDENTITY,
+        layout_transition: Motion::immediate(),
+        local: Transform3::IDENTITY,
+        transition: Motion::ease_out_ms(100).easing(forma_motion::Easing::Linear),
+        animation: None,
+    };
+    let mut instance = SpatialInstance::default();
+    instance.reconcile(&[node], Duration::ZERO).unwrap();
+    node.local = Transform3::new([0., 1., 0.], [0.; 3], 1., node.pivot).unwrap();
+    instance.reconcile(&[node], Duration::ZERO).unwrap();
+    for ms in [20, 30, 70] {
+        instance.sample(Duration::from_millis(ms)).unwrap();
+        let pose = instance.pose(instance.ids()[0]).unwrap();
+        assert_eq!(pose.position()[0], 0.);
     }
 }
 

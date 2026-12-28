@@ -2,7 +2,7 @@
 use super::{Request, Ui, post::gpu::Program};
 use crate::protocol::RayGesture;
 use forma_assets::models::{Alpha, Mesh, ModelCatalog, StaticModel};
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec3, camera::rh::proj::opengl};
 use leptos::prelude::*;
 use std::collections::HashMap;
 use wasm_bindgen::JsCast;
@@ -524,7 +524,7 @@ impl Camera {
             } else {
                 rot * Vec3::Z * self.distance
             };
-        let matrix = Mat4::perspective_rh_gl(0.8, 16. / 9., 0.01, 1024.)
+        let matrix = opengl::perspective(0.8, 16. / 9., 0.01, 1024.)
             * Mat4::from_rotation_translation(rot, eye).inverse();
         (eye, matrix, rot)
     }

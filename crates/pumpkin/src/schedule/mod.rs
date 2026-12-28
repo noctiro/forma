@@ -109,7 +109,7 @@ impl Inbox {
             event: Wheel {
                 target: route.target,
                 point,
-                deltas: smallvec::smallvec![delta],
+                deltas: smallvec::SmallVec::from([delta]),
             },
         }));
         true
