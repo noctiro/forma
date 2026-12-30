@@ -8,12 +8,13 @@
 //!
 //! 1. The host creates a [`Store`](crate::runtime::Store) for one model, such as
 //!    the current score. Reuse it for everyone watching the same match.
-//! 2. A surface reads the model to build a [`View`](crate::model::View). A HUD
-//!    returns a passive [`Visual`](crate::model::Visual). The host remembers local
-//!    focus and scrolling in a [`Session`](crate::runtime::Session).
-//! 3. A button emits a typed message. The update function changes the model
-//!    and can return [`Effects`](crate::runtime::Effects) such as opening a page
-//!    for the player who clicked. Other views of that score read the new value.
+//! 2. A surface receives a [`Read`](crate::runtime::Read) to build a [`View`](crate::model::View)
+//!    or a passive HUD [`Visual`](crate::model::Visual). The host tracks which fields
+//!    the surface reads and keeps focus and scrolling in a [`Session`](crate::runtime::Session).
+//! 3. A button emits a typed message. The update function writes through a
+//!    [`Transaction`](crate::runtime::Transaction) and can return [`Effects`](crate::runtime::Effects)
+//!    such as opening a page for the player who clicked. A score change refreshes
+//!    the views that read the score.
 //!
 //! [Run the scoreboard](self::surfaces#share-a-model-across-surfaces) to see all three surfaces share a score.
 //!

@@ -164,7 +164,10 @@ impl Pack<'_> {
             sizes,
             commands.len()
         );
-        let json = json!({"targets":targets,"passes":commands});
+        // Keep the ZIP stable when the final application enables preserve_order.
+        // Pass and sampler order are significant and stay in arrays.
+        let mut json = json!({"targets":targets,"passes":commands});
+        json.sort_all_objects();
         self.assets.insert(
             ns,
             &format!("post_effect/{path}.json"),

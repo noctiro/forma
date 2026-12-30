@@ -45,14 +45,15 @@ impl ActiveEffect<'_> {
         self.0
     }
 }
-type Predicate<S> = dyn Fn(&S, ScreenContext<'_>) -> bool + Send + Sync;
-type Order<S> = dyn Fn(&S, ScreenContext<'_>, &mut [ActiveEffect<'_>]) + Send + Sync;
+type Predicate<S> = dyn Fn(crate::Read<'_, S>, ScreenContext<'_>) -> bool + Send + Sync;
+type Order<S> =
+    dyn Fn(crate::Read<'_, S>, ScreenContext<'_>, &mut [ActiveEffect<'_>]) + Send + Sync;
 pub(crate) struct EffectSelection<S> {
     pub(crate) layers: Vec<(PostEffect, Option<Box<Predicate<S>>>)>,
     order: Option<Box<Order<S>>>,
 }
 impl<S> EffectSelection<S> {
-    pub(crate) fn resolve(&self, state: &S, ctx: ScreenContext<'_>) -> PostEffects {
+    pub(crate) fn resolve(&self, state: crate::Read<'_, S>, ctx: ScreenContext<'_>) -> PostEffects {
         let mut active = smallvec::SmallVec::<[ActiveEffect; 2]>::new();
         for (effect, test) in &self.layers {
             if test.as_ref().is_none_or(|f| f(state, ctx))
@@ -109,7 +110,7 @@ impl<S> ScreenSpec<S> {
     pub fn post_effect_if(
         mut self,
         effect: PostEffect,
-        test: impl Fn(&S, ScreenContext<'_>) -> bool + Send + Sync + 'static,
+        test: impl Fn(crate::Read<'_, S>, ScreenContext<'_>) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.selection().layers.push((effect, Some(Box::new(test))));
         self
@@ -117,7 +118,10 @@ impl<S> ScreenSpec<S> {
     /// Reorder the visible, deduplicated effects before presentation.
     pub fn order_post_effects(
         mut self,
-        order: impl Fn(&S, ScreenContext<'_>, &mut [ActiveEffect<'_>]) + Send + Sync + 'static,
+        order: impl Fn(crate::Read<'_, S>, ScreenContext<'_>, &mut [ActiveEffect<'_>])
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         self.selection().order = Some(Box::new(order));
         self
@@ -132,7 +136,7 @@ mod tests {
     #[test]
     fn screen_policy_combines_theme_player_and_host_without_changing_preferences() {
         use forma_model::{Accessibility, MotionSettings, Theme};
-        let app: Program<(), ()> = Program::new(|| (), |_, _| ()).theme_preset(
+        let app: Program<(), ()> = Program::new(|| (), |_, _, _| ()).theme_preset(
             "still",
             Theme::dark().with_motion(MotionSettings::immediate()),
         );
@@ -179,7 +183,8 @@ mod tests {
                     items.reverse()
                 }
             });
-        let app: Program<(), ()> = Program::new(|| (), |_, _| ()).screen(spec, |_| unreachable!());
+        let app: Program<(), ()> =
+            Program::new(|| (), |_, _, _| ()).screen(spec, |_| unreachable!());
         let screen = app.surface("menu").unwrap();
         assert!(screen.is_memoized());
         let effects = |v| {

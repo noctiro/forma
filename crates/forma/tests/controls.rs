@@ -566,7 +566,7 @@ fn reduced_motion_reaches_custom_views_before_layout_and_effect_selection() {
     use std::sync::{Arc, Mutex};
     let observed = Arc::new(Mutex::new(Vec::new()));
     let views = Arc::clone(&observed);
-    let app: Program<(), ()> = Program::new(|| (), |_, _| ()).screen(
+    let app: Program<(), ()> = Program::new(|| (), |_, _, _| ()).screen(
         ScreenSpec::new("motion").post_effect_if(PostEffect::external("test:trail"), |_, ctx| {
             assert!(!ctx.preferences.accessibility.reduced_motion);
             !ctx.accessibility.reduced_motion

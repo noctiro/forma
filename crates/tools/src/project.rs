@@ -319,7 +319,7 @@ where
                 validate_index(glyphs, pack.index_bytes(), validate)?;
                 if !self.assets.is_empty() {
                     let staging = tempfile::tempdir()?;
-                    pack.with_assets(self.assets.clone())
+                    pack.with_assets(self.assets)
                         .stage_client_archive(staging.path())?;
                 }
             }
@@ -328,7 +328,7 @@ where
                 let file = export()?.write_with_assets(
                     &mut atlas,
                     self.destination(directory, false)?,
-                    self.assets.clone(),
+                    self.assets,
                     &post.into_preview(),
                 )?;
                 println!("Offline preview:         {}", file.display());
@@ -339,9 +339,9 @@ where
                     self.destination(directory, packaged && (shared || self.plugins.len() > 1))?;
                 let mut output = Output::new(&dir);
                 output.with_index = with_index;
-                output.assets = self.assets.clone();
+                output.assets = self.assets;
+                output.post = post;
                 if with_preview {
-                    output.post = post.into_preview();
                     output.preview = Some(export()?);
                 }
                 let libraries = if packaged {
@@ -472,6 +472,39 @@ mod tests {
     }
 
     #[test]
+    fn pack_checks_existing_previews_against_the_current_post_effects() -> Result<(), Box<dyn Error>>
+    {
+        let out = tempfile::tempdir()?;
+        let dir = out.path();
+        let effect = forma_post::PostEffect::new("test:glass", |fx| {
+            fx.source().blur(forma_post::Blur::new(2.0))
+        });
+        let mut atlas = sample_project().atlas.unwrap()(Coverage::Full)?;
+        let post = forma_post::compile(std::slice::from_ref(&effect))?.into_preview();
+        let bytes = PreviewBundle::prepared_with_post(&atlas.prepare_pack()?, &post)?;
+        let module = dir.join("empty.wasm");
+        fs::write(&module, b"\0asm\x01\0\0\0")?;
+        let html = forma_preview::web::offline_html(&module, &bytes)?;
+        let page = dir.join("index.html");
+        fs::write(&page, &html)?;
+
+        sample_project()
+            .post_effect(effect)
+            .out_dir(dir)
+            .run_args(["pack"])?;
+        let zip = dir.join("forma.zip");
+        let archive = fs::read(&zip)?;
+        let error = sample_project()
+            .out_dir(dir)
+            .run_args(["pack"])
+            .unwrap_err();
+        assert!(error.to_string().contains("invalid or stale preview"));
+        assert_eq!(fs::read(&zip)?, archive);
+        assert_eq!(fs::read_to_string(page)?, html);
+        Ok(())
+    }
+
+    #[test]
     fn pack_cannot_replace_a_plugins_matching_zip() -> Result<(), Box<dyn Error>> {
         let out = tempfile::tempdir()?;
         let project = || {
@@ -491,10 +524,15 @@ mod tests {
                 .to_string()
                 .contains("mismatched plugin")
         );
-        let marker = format!(
+        let previous = format!(
             "forma:bundle/{hash}/indexed/index-{}/",
             forma_assets::INDEX_VERSION
         );
+        fs::write(&library, &previous)?;
+        let error = project().run_args(["pack"]).unwrap_err();
+        assert!(error.to_string().contains("mismatched plugin"));
+        assert_eq!(fs::read_to_string(&library)?, previous);
+        let marker = format!("{previous}{}/", forma_assets::verify::PLUGIN_RUNTIME);
         fs::write(&library, &marker)?;
         project().run_args(["pack"])?;
 

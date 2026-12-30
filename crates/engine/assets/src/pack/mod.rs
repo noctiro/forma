@@ -16,6 +16,20 @@ mod hud;
 const FONT: &str = "assets/forma/font/ui.json";
 const INDEX_DIGEST: &str = "forma.index.sha1";
 
+// The plugin embeds the ZIP hash. A dependency enabling serde_json's
+// preserve_order feature must not change the bytes of generated resources.
+fn resource_json(mut value: Value) -> io::Result<Vec<u8>> {
+    value.sort_all_objects();
+    Ok(serde_json::to_vec(&value)?)
+}
+
+fn font_json(providers: Vec<Value>) -> io::Result<Vec<u8>> {
+    // Move the provider table, including any large glyph arrays, into the font.
+    let mut font = json!({});
+    font["providers"] = Value::Array(providers);
+    resource_json(font)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Output {
     Archive,
@@ -583,7 +597,7 @@ impl<'a> PreparedPack<'a> {
             }
             write(
                 "assets/forma/font/spaces.json",
-                &serde_json::to_vec(&json!({"providers":[{"type":"space","advances":advances}]}))?,
+                &font_json(vec![json!({"type":"space","advances":advances})])?,
             )?;
             for delta in atlas.index().native_fonts().corrections() {
                 if let Some(code) = crate::positioning::correction_code(delta) {
@@ -614,7 +628,7 @@ impl<'a> PreparedPack<'a> {
                     providers.push(json!({"type":"bitmap","file":"forma:ui/overlay.png","height":2,"ascent":-3-crate::positioning::VALUE_TAG-4*i as i32,"chars":[code.to_string()]}));
                 }
             }
-            write(FONT, &serde_json::to_vec(&json!({"providers":providers}))?)?;
+            write(FONT, &font_json(providers)?)?;
         }
         for (uniform, path) in [
             (false, "assets/forma/font/native.json"),
@@ -633,7 +647,7 @@ impl<'a> PreparedPack<'a> {
                 .into_iter()
                 .map(|id| json!({"type":"reference","id":id}))
                 .collect::<Vec<_>>();
-            write(path, &serde_json::to_vec(&json!({"providers":providers}))?)?;
+            write(path, &font_json(providers)?)?;
         }
         let vector_support = atlas.index().vector_support;
         if vector_support.any() {
@@ -663,7 +677,7 @@ impl<'a> PreparedPack<'a> {
                         "chars": rows,
                     }));
                 }
-                serde_json::to_vec(&json!({"providers": font_providers})).map_err(io::Error::other)
+                font_json(font_providers)
             };
             if vector_support.hud {
                 for mat_idx in 0..atlas.index().materials.len().max(1) {
@@ -712,8 +726,8 @@ impl<'a> PreparedPack<'a> {
         write(INDEX_DIGEST, index_digest.to_string().as_bytes())?;
         write(
             "pack.mcmeta",
-            &serde_json::to_vec(
-                &json!({"pack":{"description":"Forma UI","min_format":format,"max_format":format}}),
+            &resource_json(
+                json!({"pack":{"description":"Forma UI","min_format":format,"max_format":format}}),
             )?,
         )?;
         archive.finish()?.flush()?;

@@ -1,6 +1,8 @@
 mod render;
 
 #[cfg(test)]
+mod benchmarks;
+#[cfg(test)]
 mod tests;
 
 use super::prepare::{Config, Frame, Prepared as SharedFrame};
@@ -34,7 +36,7 @@ pub(super) struct Mount {
     pub actions: Option<Arc<dyn Actions>>,
     pub failed: bool,
     pub shown: bool,
-    _subscription: Option<Subscription>,
+    subscription: Option<Subscription>,
     latest: Option<Arc<SharedFrame>>,
     source: Option<Arc<Declaration>>,
     target: Option<Arc<Declaration>>,
@@ -72,7 +74,7 @@ impl Mount {
             player: player.map(crate::owner).transpose()?.unwrap_or_default(),
             phase: Phase::pending(player.and_then(idle_screen), feed.initial),
             reader: feed.reader,
-            _subscription: feed.subscription,
+            subscription: feed.subscription,
             latest: None,
             source: None,
             pending: None,

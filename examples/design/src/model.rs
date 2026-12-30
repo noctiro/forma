@@ -50,7 +50,7 @@ impl std::fmt::Display for Page {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct State {
     pub system: System,
     pub page: Page,
@@ -168,9 +168,19 @@ impl State {
 }
 
 pub fn app() -> Program<Players, Msg> {
-    let mut app = Program::with_context(Players::new, |players, msg, ctx| {
+    let mut app = Program::new(Players::new, |players, msg, ctx| {
         if let Some(viewer) = ctx.viewer() {
-            players.entry(viewer.player).or_default().update(msg);
+            // Compare just this player's settings before copying a staged map.
+            let previous = players
+                .read()
+                .get(&viewer.player)
+                .copied()
+                .unwrap_or_default();
+            let mut next = previous;
+            next.update(msg);
+            if next != previous {
+                players.edit(|map| map.insert(viewer.player, next));
+            }
         }
         Effects::none()
     });
@@ -194,4 +204,47 @@ pub fn app() -> Program<Players, Msg> {
         app = app.sample(Players::from([(PlayerId(1), state)]));
     }
     app
+}
+
+#[test]
+fn repeated_settings_keep_the_same_gallery_snapshot() {
+    let program = app().screen("gallery", |_| View::from("gallery"));
+    let empty = program.store();
+    let event = |id: u64| UpdateContext::Mounted {
+        viewer: Viewer {
+            player: PlayerId(id.into()),
+            connection: ConnectionId(id),
+        },
+        surface: "gallery".into(),
+        session: SessionId(1),
+        mount: MountId(id),
+        source: UpdateSource::Input,
+    };
+    assert!(
+        empty
+            .stage(&program, Msg::Reset, event(1))
+            .unwrap()
+            .store
+            .is_none()
+    );
+    let first = empty
+        .stage(&program, Msg::Level(80), event(1))
+        .unwrap()
+        .store
+        .unwrap();
+    assert!(
+        first
+            .stage(&program, Msg::Level(80), event(1))
+            .unwrap()
+            .store
+            .is_none()
+    );
+    let second = first
+        .stage(&program, Msg::Level(70), event(2))
+        .unwrap()
+        .store
+        .unwrap();
+    assert_eq!(first.model().len(), 1);
+    assert_eq!(second.model()[&PlayerId(1)].level, 80);
+    assert_eq!(second.model()[&PlayerId(2)].level, 70);
 }

@@ -8,7 +8,7 @@ use resources::{FOCUS, FROST, TRAIL};
 
 const PANEL: Rect = Rect::new(36, 68, 310, 404);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Observable)]
 struct State {
     frost: bool,
     focus: bool,
@@ -24,25 +24,36 @@ enum Msg {
     Reverse,
 }
 
-fn update(s: &mut State, msg: Msg) {
+fn update(s: &mut Transaction<'_, State>, msg: Msg, _: UpdateContext) {
     match msg {
-        Msg::Frost(on) => s.frost = on,
-        Msg::Focus(on) => s.focus = on,
-        Msg::Trail(on) => s.trail = on,
-        Msg::Reverse => s.reverse = !s.reverse,
+        Msg::Frost(on) => {
+            s.set_frost(on);
+        }
+        Msg::Focus(on) => {
+            s.set_focus(on);
+        }
+        Msg::Trail(on) => {
+            s.set_trail(on);
+        }
+        Msg::Reverse => {
+            s.set_reverse(!*s.reverse());
+        }
     }
 }
 
-fn view(ui: Ui<impl Design>, s: &State) -> View<'_, Msg> {
+fn view(ui: Ui<impl Design>, s: Read<'_, State>) -> View<'_, Msg> {
     let label = |title: &'static str| text(title).foreground(0x9de8d4);
     let panel = column([
         label("COMPOSITION"),
         text("Scene effects").title(),
         text("Try the Depth test backdrop.").foreground(Color::Muted),
-        ui.switch("Frosted panel", s.frost, Msg::Frost).height(36),
-        ui.switch("Depth of field", s.focus, Msg::Focus).height(36),
-        ui.switch("Motion trails", s.trail, Msg::Trail).height(36),
-        label(if s.reverse {
+        ui.switch("Frosted panel", *s.frost(), Msg::Frost)
+            .height(36),
+        ui.switch("Depth of field", *s.focus(), Msg::Focus)
+            .height(36),
+        ui.switch("Motion trails", *s.trail(), Msg::Trail)
+            .height(36),
+        label(if *s.reverse() {
             "Trails   /   Focus   /   Frost"
         } else {
             "Frost   /   Focus   /   Trails"
@@ -74,11 +85,13 @@ pub fn workbench() -> Result<Workbench, EngineError> {
         .design(design::standard(Theme::dark()), |app, ui| {
             app.screen(
                 ScreenSpec::<State>::new("studio")
-                    .post_effect_if(FROST, |s, _| s.frost)
-                    .post_effect_if(FOCUS, |s, _| s.focus)
-                    .post_effect_if(TRAIL, |s, ctx| s.trail && !ctx.accessibility.reduced_motion)
+                    .post_effect_if(FROST, |s, _| *s.frost())
+                    .post_effect_if(FOCUS, |s, _| *s.focus())
+                    .post_effect_if(TRAIL, |s, ctx| {
+                        *s.trail() && !ctx.accessibility.reduced_motion
+                    })
                     .order_post_effects(|s, _, items| {
-                        if s.reverse {
+                        if *s.reverse() {
                             items.reverse()
                         }
                     }),

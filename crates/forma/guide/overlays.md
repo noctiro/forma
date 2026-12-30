@@ -11,26 +11,27 @@ For a short list of choices, [`picker`](crate::guide::components#let-a-design-ch
 ```rust
 use forma::prelude::*;
 
-#[derive(Clone)]
+#[derive(Clone, Observable)]
 struct Filter { open: bool, choice: &'static str }
 #[derive(Clone)]
 enum Msg { Toggle, Pick(&'static str) }
 
-fn update(filter: &mut Filter, msg: Msg) {
+fn update(filter: &mut Transaction<'_, Filter>, msg: Msg, _: UpdateContext) {
     match msg {
-        Msg::Toggle => filter.open = !filter.open,
+        Msg::Toggle => { filter.set_open(!*filter.open()); }
         Msg::Pick(value) => {
-            filter.choice = value;
-            filter.open = false;
+            filter.set_choice(value);
+            filter.set_open(false);
         }
     }
 }
 
-fn view(filter: &Filter) -> View<'_, Msg> {
-    let popup = filter.open.then(|| menu(["All", "Online"].map(|value| {
-        menu_item(value).key(value).selected(filter.choice == value).on_press(Msg::Pick(value))
+fn view(filter: Read<'_, Filter>) -> View<'_, Msg> {
+    let choice = *filter.choice();
+    let popup = filter.open().then(|| menu(["All", "Online"].map(|value| {
+        menu_item(value).key(value).selected(choice == value).on_press(Msg::Pick(value))
     })));
-    select(button(filter.choice).key("trigger").on_press(Msg::Toggle), popup)
+    select(button(choice).key("trigger").on_press(Msg::Toggle), popup)
         .key("filter")
 }
 
@@ -40,7 +41,7 @@ let app = Program::new(|| Filter { open: false, choice: "All" }, update)
     .sample(Filter { open: false, choice: "Online" });
 let mut store = app.store();
 let _ = store.update(&app, Msg::Toggle).expect("model update");
-let opened = view(store.model()).resolve(app.appearance())?;
+let opened = view(store.model().into()).resolve(app.appearance())?;
 assert!(opened.tree().state.expanded);
 let _ = store.update(&app, Msg::Pick("Online")).expect("model update");
 assert_eq!(store.model().choice, "Online");

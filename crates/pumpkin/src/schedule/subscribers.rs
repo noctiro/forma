@@ -1,7 +1,8 @@
 //! A pending render often has just one waiter. Store that key inline until
 //! another mount joins the same model or job.
-use super::{Inbox, sparse};
+use super::{Inbox, Task, sparse};
 use crate::{Key, lock};
+use forma_runtime::Dependencies;
 use rustc_hash::FxHashMap;
 use std::sync::{
     Arc, Mutex, Weak,
@@ -75,12 +76,44 @@ impl Members {
             Self::Many(keys) => keys.keys().copied().for_each(visit),
         }
     }
+
+    pub fn append_renders(&self, ready: &mut Vec<(Key, Task)>) {
+        match self {
+            Self::Empty => {}
+            Self::One(key, _) => ready.push((*key, Task::Render)),
+            Self::Many(keys) => ready.extend(keys.keys().map(|&key| (key, Task::Render))),
+        }
+    }
 }
 
 /// Dropping a mount or abandoning a pending frame removes its wake-up.
 pub(crate) struct Subscription {
     group: Arc<Subscribers>,
     key: Key,
+}
+impl Subscription {
+    pub(crate) fn fields(&self) -> &Dependencies {
+        &self.group.fields
+    }
+}
+impl Inbox {
+    // The tick expands model groups under this lock. A switch, including a
+    // detour through a model-independent view, must not deliver a key twice.
+    pub(crate) fn switch_model(
+        self: &Arc<Self>,
+        current: &mut Option<Subscription>,
+        key: Key,
+        next: Option<&Arc<Subscribers>>,
+    ) {
+        debug_assert!(
+            current
+                .as_ref()
+                .is_none_or(|sub| sub.key == key && sub.group.belongs_to(self))
+        );
+        debug_assert!(next.is_none_or(|group| group.belongs_to(self)));
+        let _queue = lock(&self.0);
+        *current = next.map(|group| group.subscribe(key));
+    }
 }
 impl Drop for Subscription {
     fn drop(&mut self) {
@@ -96,6 +129,9 @@ impl Drop for Subscription {
 /// when draining a tick, regardless of how many writes preceded it.
 pub(crate) struct Subscribers {
     inbox: Weak<Inbox>,
+    // All members observe the same fields. Keep a single mask per group,
+    // including when the mask owns storage for a large model.
+    pub(crate) fields: Dependencies,
     pub(super) keys: Mutex<Members>,
     // Published under the key lock. Workers only need to know whether
     // there are waiters. The tick still reads the live set under its lock.
@@ -103,8 +139,12 @@ pub(crate) struct Subscribers {
 }
 impl Subscribers {
     pub fn new(inbox: &Arc<Inbox>) -> Self {
+        Self::for_model(inbox, Dependencies::all())
+    }
+    pub(crate) fn for_model(inbox: &Arc<Inbox>, fields: Dependencies) -> Self {
         Self {
             inbox: Arc::downgrade(inbox),
+            fields,
             keys: Mutex::default(),
             waiting: AtomicBool::new(false),
         }
@@ -125,14 +165,19 @@ impl Subscribers {
     }
     pub fn wake(self: &Arc<Self>) {
         if self.waiting.load(Ordering::Acquire) {
-            self.invalidate();
+            self.enqueue(true);
         }
     }
-    pub fn invalidate(self: &Arc<Self>) -> bool {
+    pub(crate) fn invalidate_model(self: &Arc<Self>) -> bool {
+        self.enqueue(false)
+    }
+    fn enqueue(self: &Arc<Self>, job: bool) -> bool {
         let Some(inbox) = self.inbox.upgrade() else {
             return false;
         };
-        lock(&inbox.0)
+        let mut queue = lock(&inbox.0);
+        queue.has_jobs |= job;
+        queue
             .dirty
             .entry(Arc::as_ptr(self) as usize)
             .or_insert_with(|| Arc::downgrade(self));

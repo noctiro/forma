@@ -22,12 +22,12 @@ Press **Ctrl+C** in the terminal to stop the preview. If the port is busy, [choo
 
 Open [`src/audio.rs`](src/audio.rs). The panel uses one boolean, `muted`. It starts as `false`.
 
-1. `view` passes the current value to `switch("Mute music", *muted, Msg::SetMuted)`.
-2. Turning the switch on sends `Msg::SetMuted(true)`. The `update` function stores `true`.
+1. `view` passes the current value to `ui.switch("Mute music", *muted, Msg::SetMuted)`.
+2. Turning the switch on sends `Msg::SetMuted(true)`. The `update` function calls `muted.set(true)` on the transaction.
 3. Forma runs `view` again. Now `.enabled(*muted)` enables **Reset**.
 4. Clicking **Reset** sends `Msg::Reset`. The same `update` function sets `muted` back to `false`.
 
-The last function, `program()`, calls `Program::new(|| false, update)` to connect the initial value and update function. Then `.screen("audio", view)` registers the view under the name you see in the sidebar.
+The last function, `program()`, calls `Program::new(|| false, update)` to connect the initial value and update function. Inside the standard design, `app.screen("audio", move |muted| view(ui, muted))` passes a `Read<'_, bool>` to the view. Reading `*muted` subscribes the panel to this single setting. Setting the same value again leaves the panel idle.
 
 ## 3. Make a change
 

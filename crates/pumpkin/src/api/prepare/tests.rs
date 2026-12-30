@@ -31,8 +31,8 @@ fn identical_action_slots_share_geometry_but_keep_distinct_actions() {
     let first = frames.find(cfg.clone(), a.view);
     let next = frames.find(cfg.clone(), b.view);
     assert!(Arc::ptr_eq(&first, &next));
-    assert_eq!(a.values.as_slice(), &[12]);
-    assert_eq!(b.values.as_slice(), &[83]);
+    assert_eq!(a.values.unwrap().as_slice(), &[12]);
+    assert_eq!(b.values.unwrap().as_slice(), &[83]);
     let mut different = keyed("other", 12);
     Arc::get_mut(&mut different.view).unwrap().fingerprint =
         first.view.as_ref().unwrap().fingerprint;
@@ -287,14 +287,15 @@ fn ordinary_and_shared_huds_prepare_one_frame_per_group() {
         } else {
             SurfaceSpec::from("hud")
         };
-        let program = Program::new(|| (), |_, ()| ()).hud(id, HudPlacement::default(), move |_| {
-            builds.fetch_add(1, Ordering::Relaxed);
-            Visual::from_node(
-                Node::text("label", "Shared")
-                    .font(forma_model::Font::Native)
-                    .size(120, 20),
-            )
-        });
+        let program =
+            Program::new(|| (), |_, (), _| ()).hud(id, HudPlacement::default(), move |_| {
+                builds.fetch_add(1, Ordering::Relaxed);
+                Visual::from_node(
+                    Node::text("label", "Shared")
+                        .font(forma_model::Font::Native)
+                        .size(120, 20),
+                )
+            });
         let host = ProgramHost::new(program, |_, never| match never {}).unwrap();
         let index = GlyphIndex::default();
         let inbox = Arc::new(Inbox::default());
@@ -318,6 +319,97 @@ fn ordinary_and_shared_huds_prepare_one_frame_per_group() {
         drop(live);
         assert!(last.upgrade().is_none());
     }
+}
+
+#[test]
+fn hud_cache_shares_content_dependencies_but_keeps_individual_theme_dependencies() {
+    use forma_runtime::{
+        ConnectionId, MountId, PlayerId, SessionId, UpdateContext, UpdateSource, Viewer,
+    };
+    #[derive(Default, Clone, forma_runtime::Observable)]
+    struct Game {
+        points: u32,
+        clock: u32,
+        contrast: bool,
+    }
+    let program = Program::new(Game::default, |tx, msg: u8, _| {
+        match msg {
+            0 => tx.set_points(*tx.points() + 1),
+            1 => tx.set_clock(*tx.clock() + 1),
+            _ => tx.set_contrast(true),
+        };
+    })
+    .screen("control", |_| forma_model::View::from("control"))
+    .theme_for_viewer(|state, viewer| {
+        let mut prefs = forma_model::ThemePreferences::default();
+        if viewer.player == PlayerId(1) {
+            prefs.accessibility.high_contrast = *state.contrast();
+        }
+        prefs
+    })
+    .hud(
+        SurfaceSpec::memoized("score"),
+        HudPlacement::default(),
+        |state| {
+            Visual::from_node(
+                Node::text("score", state.points().to_string()).font(forma_model::Font::Native),
+            )
+        },
+    )
+    .hud(
+        SurfaceSpec::memoized("clock"),
+        HudPlacement::default(),
+        |state| {
+            Visual::from_node(
+                Node::text("clock", state.clock().to_string()).font(forma_model::Font::Native),
+            )
+        },
+    );
+    let host = ProgramHost::new(program, |_, never| match never {}).unwrap();
+    let inbox = Arc::new(Inbox::default());
+    let viewer = |id| Viewer {
+        player: PlayerId(id),
+        connection: ConnectionId(id as u64),
+    };
+    let feeds: Vec<_> = (1..=1000)
+        .map(|id| {
+            let hud = host.hud(if id <= 500 { "score" } else { "clock" }).unwrap();
+            hud.viewer.as_ref().unwrap().set(viewer(id.into())).unwrap();
+            hud.prepare(Key::Hud(HudId(id)), &inbox).unwrap().1
+        })
+        .collect();
+    assert!(Arc::ptr_eq(
+        &feeds[0].initial.view,
+        &feeds[499].initial.view
+    ));
+    let send = |msg| {
+        let ctx = UpdateContext::Mounted {
+            viewer: viewer(1),
+            surface: "control".into(),
+            mount: MountId(1),
+            session: SessionId(1),
+            source: UpdateSource::Input,
+        };
+        let _ = host.reduce(msg, ctx, |_| Ok(())).unwrap();
+        inbox.due(Instant::now())
+    };
+    assert_eq!(send(2), [(Key::Hud(HudId(1)), Task::Render)]);
+    let goals = send(0);
+    assert_eq!(goals.len(), 500);
+    assert!(
+        goals
+            .iter()
+            .all(|(key, _)| matches!(key,Key::Hud(HudId(id)) if *id<=500))
+    );
+    let ticks = send(1);
+    assert_eq!(ticks.len(), 500);
+    assert!(
+        ticks
+            .iter()
+            .all(|(key, _)| matches!(key,Key::Hud(HudId(id)) if *id>500))
+    );
+    drop(feeds);
+    assert!(send(0).is_empty());
 }
 
 #[test]
@@ -358,6 +450,11 @@ fn mixed_public_and_private_mounts_refresh_only_their_own_subscribers() {
             .iter()
             .all(|(_, frame, _, _)| Arc::ptr_eq(frame, &viewers[0].1))
     );
+    // The same score arrives twice. Only an unconditional write fans out.
+    score.replace(0);
+    assert_eq!(inbox.due(Instant::now()).len(), 500);
+    assert!(!score.set(0));
+    assert!(inbox.due(Instant::now()).is_empty());
     let (_, _, menu, private) = &viewers[0];
     // Change only the action value. This must not touch the other 499 menus,
     // and the original geometry is still valid.
@@ -366,7 +463,7 @@ fn mixed_public_and_private_mounts_refresh_only_their_own_subscribers() {
         inbox.due(Instant::now()),
         [(Key::Page(PageId(1)), Task::Render)]
     );
-    let updated = menu.reader.as_ref().unwrap()().unwrap();
+    let updated = menu.reader.as_ref().unwrap().read().0.unwrap();
     assert!(menu.initial.view.same(&updated.view));
     assert!(
         !menu
@@ -377,7 +474,7 @@ fn mixed_public_and_private_mounts_refresh_only_their_own_subscribers() {
             .same(updated.actions.as_deref().unwrap())
     );
     for n in 1..=100 {
-        score.set(n);
+        assert!(score.set(n));
     }
     viewers.truncate(250);
     let tasks = inbox.due(Instant::now());

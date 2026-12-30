@@ -78,6 +78,11 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use transport::send_packet;
 pub use world::{Audience, Facing};
 
+// The final library supplies the pack hash when it expands packaged!.
+#[cfg(forma_bundled)]
+#[doc(hidden)]
+pub use const_str::concat as __bundle_concat;
+
 /// Application declarations plus Pumpkin clients, mounts and event handlers.
 pub mod prelude {
     pub use crate::{

@@ -26,19 +26,19 @@ pub type Lobby = BTreeSet<PlayerId>;
 #[derive(Clone)]
 pub enum Msg { Ready(bool) }
 
-fn update(ready: &mut Model<'_, Lobby>, Msg::Ready(value): Msg, context: UpdateContext) {
+fn update(ready: &mut Transaction<'_, Lobby>, Msg::Ready(value): Msg, context: UpdateContext) {
     let Some(viewer) = context.viewer() else { return };
     if ready.read().contains(&viewer.player) == value {
         return;
     }
     if value {
-        ready.write().insert(viewer.player);
+        ready.edit(|set| set.insert(viewer.player));
     } else {
-        ready.write().remove(&viewer.player);
+        ready.edit(|set| set.remove(&viewer.player));
     }
 }
 
-fn lobby(ready: &Lobby, viewer: Viewer) -> View<'_, Msg> {
+fn lobby(ready: Read<'_, Lobby>, viewer: Viewer) -> View<'_, Msg> {
     column([
         row([text("Ready players"),
              text(ready.len().to_string()).font(Font::baked_charset("0123456789"))]).gap(8),
@@ -47,7 +47,7 @@ fn lobby(ready: &Lobby, viewer: Viewer) -> View<'_, Msg> {
 }
 
 pub fn program() -> Program<Lobby, Msg> {
-    Program::with_model(Lobby::new, update).screen_for_viewer("lobby", lobby)
+    Program::new(Lobby::new, update).screen_for_viewer("lobby", lobby)
 }
 
 fn main() -> Result<(), EngineError> {
@@ -83,7 +83,9 @@ fn main() -> Result<(), EngineError> {
 
 `Store::update` supplies `UpdateContext::Direct` with no viewer, so the guard ignores the first message. `update_with` simulates Alex’s click. On Pumpkin the host supplies the IDs. Use `ProgramHost::filter_messages` for server-side permission checks.
 
-`Program::with_model` lets the reducer check the current value before requesting a write. A repeated click or a navigation command can read the model without copying the lobby, advancing its revision or waking the other players. The first `write()` in a staged update copies the model once. Use `Program::with_context` when every message needs mutable access.
+`Program::new` lets the reducer check the current value before requesting a write. A repeated click or a navigation command can read the model without copying the lobby, advancing its revision or waking the other players.
+
+For a large collection like this lobby, check one entry with `read()` before calling `edit`. For a small model such as a team score, compute the next value and call `set(next)`. It returns `true` if the model changed. You can still return a command, such as closing the editor, when the score stays the same.
 
 ## Check with two players
 

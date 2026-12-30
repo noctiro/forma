@@ -105,18 +105,6 @@ impl Plugin {
         }
         command
             .env("FORMA_BUNDLED", "1")
-            .env(
-                "FORMA_BUNDLE_ROLE",
-                if matches!(role, Role::Shared) {
-                    "shared"
-                } else {
-                    "indexed"
-                },
-            )
-            .env(
-                "FORMA_INDEX_VERSION",
-                forma_assets::INDEX_VERSION.to_string(),
-            )
             .env("FORMA_PACK_SHA1", hash.to_string());
         if let Role::Indexed(index) = role {
             command.env("FORMA_INDEX", index);
@@ -269,7 +257,7 @@ pub(super) struct Output<'a> {
     pub preview: Option<&'a crate::PreviewExport>,
     pub with_index: bool,
     pub assets: crate::PackAssets,
-    pub post: forma_preview::post::Resources,
+    pub post: forma_post::Compiled,
 }
 
 impl<'a> Output<'a> {
@@ -288,8 +276,11 @@ impl<'a> Output<'a> {
         prepared: PreparedPack<'atlas>,
     ) -> Result<StagedPack<'atlas>, Box<dyn Error>> {
         use forma_preview::PreviewBundle;
+        // Existing pages must match the same effects as a fresh export. Skip
+        // building the browser resources entirely for archive-only releases.
+        let bundle = || PreviewBundle::prepared_with_post(&prepared, &self.post.into_preview());
         let preview = if let Some(export) = self.preview {
-            let bytes = PreviewBundle::prepared_with_post(&prepared, &self.post)?;
+            let bytes = bundle()?;
             let html = export.document(&bytes)?;
             PreviewBundle::verify_html(&html, prepared.index_bytes(), Some(&bytes))?;
             Some(html)
@@ -300,16 +291,12 @@ impl<'a> Output<'a> {
                 if html.contains(r#"id="resources""#)
                     || html.contains("data-module=\"data:application/wasm")
                 {
-                    PreviewBundle::verify_html(
-                        &html,
-                        prepared.index_bytes(),
-                        Some(&PreviewBundle::prepared_with_post(&prepared, &self.post)?),
-                    )
-                    .map_err(|e| {
-                        io::Error::other(format!(
-                            "invalid or stale preview, rebuild with --with-preview: {e}"
-                        ))
-                    })?;
+                    PreviewBundle::verify_html(&html, prepared.index_bytes(), Some(&bundle()?))
+                        .map_err(|e| {
+                            io::Error::other(format!(
+                                "invalid or stale preview, rebuild with --with-preview: {e}"
+                            ))
+                        })?;
                 }
             }
             None
@@ -317,6 +304,7 @@ impl<'a> Output<'a> {
         // Keep previously requested runtime files in sync when refreshing the ZIP.
         let indexed =
             self.dir.join("asset-lock.json").is_file() || self.dir.join("forma.zip.sha1").is_file();
+        let prepared = prepared.with_assets(self.assets);
         let mut release = if self.with_index || indexed {
             prepared.stage_hud_archive(self.dir)?
         } else {
@@ -335,7 +323,7 @@ impl<'a> Output<'a> {
         validate: impl FnOnce(&GlyphIndex) -> Result<(), Box<dyn Error>>,
     ) -> Result<PackHash, Box<dyn Error>> {
         let glyphs = atlas.glyphs().len();
-        let prepared = atlas.prepare_pack()?.with_assets(self.assets.clone());
+        let prepared = atlas.prepare_pack()?;
         validate_index(glyphs, prepared.index_bytes(), validate)?;
         let dir = self.dir;
         let preview = self.preview.is_some();

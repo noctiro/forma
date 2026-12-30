@@ -31,25 +31,25 @@ pub enum Msg {
     AddPoint,
 }
 
-fn update(points: &mut Model<'_, u8>, msg: Msg, _: UpdateContext) -> Effects<Msg> {
+fn update(points: &mut Transaction<'_, u8>, msg: Msg, _: UpdateContext) -> Effects<Msg> {
     match msg {
         Msg::Edit => Command::OpenPage("match".into()).into(),
         Msg::AddPoint => {
             if *points.read() < 99 {
-                *points.write() += 1;
+                points.set(*points.read() + 1);
             }
             Effects::none()
         }
     }
 }
 
-fn score(points: &u8) -> Visual<'_> {
+fn score(points: Read<'_, u8>) -> Visual<'_> {
     text(points.to_string()).font(Font::baked_charset("0123456789"))
 }
 
 pub fn program() -> Program<u8, Msg> {
     let board = world::PanelOptions::new().resolution([180, 96]);
-    Program::with_model(|| 0, update)
+    Program::new(|| 0, update)
         .screen("match", |points| {
             column([
                 score(points).into_view(),
@@ -101,11 +101,11 @@ The button below works on a screen. Reusing it in a native dialog would leave **
 ```rust
 use forma::prelude::*;
 
-fn actions(_: &()) -> View<'_, &'static str> {
+fn actions(_: Read<'_, ()>) -> View<'_, &'static str> {
     button("Join").key("join").on_press("join").on_secondary("details")
 }
 
-let app = Program::new(|| (), |_, _| {})
+let app = Program::new(|| (), |_, _, _| {})
     .screen("lobby", actions)
     .native_dialog("invite", NativeDialogMode::Snapshot, actions);
 app.validate()?;
@@ -139,10 +139,10 @@ A fixed panel can borrow its content from the application model. Its resolution 
 ```rust
 use forma::prelude::*;
 
-let app: Program<String, ()> = Program::new(|| "Leaderboard".to_owned(), |_, ()| {})
+let app: Program<String, ()> = Program::new(|| "Leaderboard".to_owned(), |_, (), _| {})
     .world("ranking", |title| {
         world::panel_with(
-            text(title.as_str()),
+            text(title.model().as_str()),
             world::PanelOptions::new().width(2.5).resolution([320, 180]),
         )
     });
@@ -241,7 +241,7 @@ The owner can pick up the item on the left. Everyone sees the station on the rig
 ```rust
 use forma::prelude::*;
 
-#[derive(Clone)]
+#[derive(Clone, Observable)]
 struct Station {
     owner: PlayerId,
     occupied: bool,
@@ -250,7 +250,7 @@ struct Station {
 fn station(owner: PlayerId) -> Program<Station, u32> {
     Program::new(
         move || Station { owner, occupied: false },
-        |state, _| state.occupied = true,
+        |state, _, _| { state.set_occupied(true); },
     )
     .admit_input(|state, ctx, id| {
         !state.occupied && *id == 42
@@ -258,7 +258,7 @@ fn station(owner: PlayerId) -> Program<Station, u32> {
     })
     .world("station", |state| {
         let personal = world::for_viewer(move |viewer| {
-            if viewer.player == state.owner && !state.occupied {
+            if viewer.player == *state.owner() && !*state.occupied() {
                 world::item("minecraft:diamond")
                     .identity("inventory-item")
                     .shared_element("sample-42")
@@ -268,7 +268,7 @@ fn station(owner: PlayerId) -> Program<Station, u32> {
                 world::group([])
             }
         });
-        let station = if state.occupied {
+        let station = if *state.occupied() {
             world::item("minecraft:diamond")
                 .identity("display-item")
                 .shared_element("sample-42")

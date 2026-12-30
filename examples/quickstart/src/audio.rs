@@ -10,14 +10,14 @@ pub enum Msg {
     Reset,
 }
 
-fn update(muted: &mut bool, msg: Msg) {
-    *muted = match msg {
+fn update(muted: &mut Transaction<'_, bool>, msg: Msg, _: UpdateContext) {
+    muted.set(match msg {
         Msg::SetMuted(value) => value,
         Msg::Reset => false,
-    };
+    });
 }
 
-fn view(ui: Ui<impl Design>, muted: &bool) -> View<'_, Msg> {
+fn view(ui: Ui<impl Design>, muted: Read<'_, bool>) -> View<'_, Msg> {
     let controls = column([
         text("Audio").title(),
         ui.switch("Mute music", *muted, Msg::SetMuted).height(32),
@@ -33,6 +33,6 @@ fn view(ui: Ui<impl Design>, muted: &bool) -> View<'_, Msg> {
 /// Start with music unmuted and show one settings panel.
 pub fn program() -> Program<bool, Msg> {
     Program::new(|| false, update).design(design::standard(Theme::dark()), |app, ui| {
-        app.screen("audio", move |s| view(ui, s))
+        app.screen("audio", move |muted| view(ui, muted))
     })
 }

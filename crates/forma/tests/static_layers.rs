@@ -110,23 +110,28 @@ fn drawing_a_packaged_layer_can_be_patched_without_changing_input() -> Result<()
 #[test]
 fn factory_only_runs_at_build_and_private_content_stays_live() -> Result<(), EngineError> {
     static BUILDS: AtomicUsize = AtomicUsize::new(0);
-    let program = Program::new(|| 1_u8, |count, _: ()| *count += 1)
-        .static_layer(&ART, || {
-            BUILDS.fetch_add(1, Ordering::Relaxed);
-            Visual::compose(|ctx| {
-                assert_eq!(ctx.capabilities, forma::model::Capabilities::STATIC_LAYER);
-                ctx.child(0, Visual::from_node(decoration()))
-            })
+    let program = Program::new(
+        || 1_u8,
+        |count, _: (), _| {
+            count.set(*count.read() + 1);
+        },
+    )
+    .static_layer(&ART, || {
+        BUILDS.fetch_add(1, Ordering::Relaxed);
+        Visual::compose(|ctx| {
+            assert_eq!(ctx.capabilities, forma::model::Capabilities::STATIC_LAYER);
+            ctx.child(0, Visual::from_node(decoration()))
         })
-        .screen("menu", |value| {
-            stack([static_layer(ART), button(value.to_string()).on_press(())])
-        })
-        .hud(
-            SurfaceSpec::memoized("hud"),
-            HudPlacement::default(),
-            |_| static_layer(ART),
-        )
-        .sample(2);
+    })
+    .screen("menu", |value| {
+        stack([static_layer(ART), button(value.to_string()).on_press(())])
+    })
+    .hud(
+        SurfaceSpec::memoized("hud"),
+        HudPlacement::default(),
+        |_| static_layer(ART),
+    )
+    .sample(2);
     assert!(program.surface("hud")?.is_memoized());
     assert!(!program.surface("menu")?.is_memoized());
     let workbench = Workbench::program("layer", program)?;
@@ -148,7 +153,7 @@ fn unsupported_layers_and_bad_references_fail_early() -> Result<(), EngineError>
         StaticLayerRef::new("test:zero", 0, 16),
         StaticLayerRef::new("test:oversize", 16, 4097),
     ] {
-        let app = Program::new(|| (), |_, ()| ())
+        let app = Program::new(|| (), |_, (), _| ())
             .static_layer(&invalid, || Visual::from_node(decoration()))
             .hud("hud", HudPlacement::default(), |_| static_layer(ART));
         assert!(app.validate().is_err());

@@ -124,14 +124,14 @@ use forma::prelude::*;
 #[derive(Clone, Debug, PartialEq)]
 enum Msg { Replay, Ended(AnimationOutcome) }
 
-fn update(last: &mut Option<AnimationOutcome>, msg: Msg) -> Effects<Msg> {
+fn update(last: &mut Transaction<'_, Option<AnimationOutcome>>, msg: Msg, _: UpdateContext) -> Effects<Msg> {
     match msg {
         Msg::Replay => {
-            *last = None;
+            last.set(None);
             let id = AnimationId(NodeId::new("page").child("mark"));
             Command::Animation(id, AnimationCommand::Replay).into()
         }
-        Msg::Ended(outcome) => { *last = Some(outcome); Effects::none() }
+        Msg::Ended(outcome) => { last.set(Some(outcome)); Effects::none() }
     }
 }
 

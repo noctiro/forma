@@ -551,12 +551,16 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> Mount<S, M
             },
         )
     }
-    fn resolve(self: &Arc<Self>, snapshot: &Snapshot) -> Result<Node<Binding<M>>, EngineError> {
+    fn resolve(
+        self: &Arc<Self>,
+        snapshot: &Snapshot,
+        tracker: &forma_runtime::Tracker,
+    ) -> Result<Node<Binding<M>>, EngineError> {
         let state = read::<S>(snapshot)?;
         let surface = &self.program.surfaces()[self.index];
         let theme = snapshot.theme(&self.program, self.index, state.model());
         let node = surface.compose_localized(
-            state.model(),
+            tracker.read(state.model()),
             &theme,
             &snapshot.session,
             Some(snapshot.viewer),
@@ -648,7 +652,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> Mount<S, M
             let build = Arc::clone(self);
             let bind = Arc::clone(self);
             drawing(
-                move |state, _| build.resolve(state),
+                move |state, _, tracker| build.resolve(state, tracker),
                 move |action| bind.bind(action),
             )
         };
@@ -675,7 +679,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> Mount<S, M
                         let spec = NativeDialogSpec::new(
                             mode.clone(),
                             mount
-                                .resolve(snapshot)?
+                                .resolve(snapshot, &forma_runtime::Tracker::default())?
                                 .map_actions(|binding| mount.bind(binding)),
                         );
                         Ok(spec)
@@ -843,6 +847,15 @@ impl Workbench {
             entry.personal = matches!(surface.kind(), SurfaceKind::World)
                 || surface.is_personal()
                 || program.uses_viewer_theme(surface);
+            if matches!(entry.kind, EntryKind::Screen(_) | EntryKind::Hud(_))
+                && !entry.personal
+                && !surface.has_post_effects()
+            {
+                entry.delta = Some(|snapshot| {
+                    let store = read::<S>(snapshot).ok()?;
+                    Some((store.revision(), store.changes()))
+                });
+            }
             if surface.has_post_effects() {
                 let effects = Arc::clone(&program);
                 entry.post_effects = Some(Arc::new(move |snapshot| {

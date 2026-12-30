@@ -19,6 +19,8 @@ struct Appearance {
     accessibility: forma_model::Accessibility,
     locale: Option<forma_i18n::Localizer>,
     session: crate::Session,
+    // Scratch space for checking uniqueness. Order has no effect on styling.
+    last_index: usize,
 }
 impl Appearance {
     fn same_style(&self, other: &Self) -> bool {
@@ -74,6 +76,18 @@ impl PendingSamples {
     }
 }
 
+// A direct builder supplies its own revision. Only a registered program can
+// establish which fields and theme choices a store revision represents.
+struct Observed {
+    content: Content,
+    theme_fields: crate::Dependencies,
+}
+
+enum Content {
+    Fields(crate::Dependencies),
+    Key(ScopeKey),
+}
+
 /// One independently versioned mount. The caller supplies the complete authorized
 /// audience and advances the revision whenever any declaration input changes.
 ///
@@ -89,7 +103,7 @@ pub struct WorldMount<M> {
     instances: HashMap<Viewer, WorldInstance<M>>,
     latest: Option<u64>,
     revision: Option<u64>,
-    dependency: Option<ScopeKey>,
+    observed: Option<Observed>,
     grants: HashSet<Viewer>,
     contexts: HashMap<Viewer, Appearance>,
     dormant: HashMap<Viewer, WorldInstance<M>>,
@@ -110,7 +124,7 @@ impl<M> Default for WorldMount<M> {
             instances: HashMap::new(),
             latest: None,
             revision: None,
-            dependency: None,
+            observed: None,
             grants: HashSet::new(),
             contexts: HashMap::new(),
             dormant: HashMap::new(),
@@ -186,16 +200,85 @@ impl<M: 'static> WorldMount<M> {
         }
     }
 
+    // Compute a custom key once, before allocating the observer batch. The
+    // same comparison governs input admission and the next presentation.
+    fn check_content<S: 'static>(
+        &self,
+        surface: &crate::Surface<S, M>,
+        store: &crate::Store<S>,
+    ) -> (bool, Option<ScopeKey>) {
+        let previous = if let Some((observed, revision)) = self.observed.as_ref().zip(self.revision)
+        {
+            // An equal key cannot authorize a discarded snapshot.
+            if store.revision() < revision {
+                return (false, None);
+            }
+            match &observed.content {
+                Content::Fields(fields) => return (store.unchanged_since(revision, fields), None),
+                Content::Key(key) if revision == store.revision() => {
+                    return (true, Some(key.clone()));
+                }
+                Content::Key(key) => Some(key),
+            }
+        } else {
+            None
+        };
+        let Some(key) = surface.world_dependency() else {
+            return (false, None);
+        };
+        match key(store.model(), previous) {
+            Some(next) => (false, Some(next)),
+            None => (true, previous.cloned()),
+        }
+    }
+    fn same_themes<S>(&self, store: &crate::Store<S>) -> bool {
+        self.observed
+            .as_ref()
+            .zip(self.revision)
+            .is_some_and(|(observed, revision)| {
+                observed.theme_fields.is_empty()
+                    || store.unchanged_since(revision, &observed.theme_fields)
+            })
+    }
+
+    fn same_observers(&mut self, observers: &[Observer<'_>]) -> bool {
+        if observers.len() != self.instances.len() {
+            return false;
+        }
+        for (i, observer) in observers.iter().enumerate() {
+            let Some(ctx) = self.contexts.get_mut(&observer.viewer) else {
+                return false;
+            };
+            // The first visit records the index. A second visit must point
+            // into the prefix already checked. Verify against this slice so
+            // stale indices from a reordered or failed pass are harmless.
+            if ctx.last_index < i && observers[ctx.last_index].viewer == observer.viewer {
+                return false;
+            }
+            ctx.last_index = i;
+            if !self.instances.contains_key(&observer.viewer)
+                || ctx.locale != observer.locale
+                || ctx.accessibility != observer.accessibility
+                || ctx.session.sampling != observer.session.sampling
+                || !ctx.session.same_view(observer.session)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Check that the published binding inputs are still current for this store.
+    /// An adjacent change outside both the declaration and viewer theme
+    /// dependencies can leave a ticket valid before the next presentation.
     pub fn matches_store<S: 'static>(
         &self,
         surface: &crate::Surface<S, M>,
         store: &crate::Store<S>,
     ) -> bool {
         self.revision == self.latest
-            && (self.revision == Some(store.revision())
-                || (self.dependency.is_some()
-                    && self.dependency == surface.world_dependency(store.model())))
+            && self.same_themes(store)
+            && self.check_content(surface, store).0
     }
 
     /// Remove all display and input state for a departing login.
@@ -258,36 +341,25 @@ impl<M: 'static> WorldMount<M> {
             return Err(EngineError::InvalidState("expected world"));
         }
         // Do not clone session history or allocate a batch on an idle tick.
-        if self.revision == Some(store.revision())
+        // Only the last commit carries a delta. Across a revision gap, rebuild
+        // conservatively. An explicit world key retains its own semantics.
+        let (unchanged, key) = self.check_content(surface, store);
+        if unchanged
+            && self.same_themes(store)
             && self.latest == self.revision
             && !self.new_grants
-            && observers.len() == self.instances.len()
-            && (observers.windows(2).all(|w| w[0].viewer < w[1].viewer)
-                || (observers.len() <= 16
-                    && observers.iter().enumerate().all(|(i, observer)| {
-                        !observers[..i].iter().any(|o| o.viewer == observer.viewer)
-                    })))
-            && observers.iter().all(|observer| {
-                self.instances.contains_key(&observer.viewer)
-                    && self.contexts.get(&observer.viewer).is_some_and(|ctx| {
-                        ctx.locale == observer.locale
-                            && ctx.accessibility == observer.accessibility
-                            && ctx.session.sampling == observer.session.sampling
-                            && ctx.session.same_view(observer.session)
-                            && ctx.preferences
-                                == program.preferences(
-                                    surface,
-                                    store.model(),
-                                    Some(observer.viewer),
-                                )
-                    })
-            })
+            && self.same_observers(observers)
         {
+            self.revision = Some(store.revision());
+            self.latest = self.revision;
             return Ok(false);
         }
+        // Theme selection can change for one viewer without invalidating
+        // other bindings. Rebuild the mask from the complete current audience.
+        let themes = crate::Tracker::default();
         let mut contexts = HashMap::with_capacity(observers.len());
         let mut viewers = Vec::with_capacity(observers.len());
-        for observer in observers {
+        for (index, observer) in observers.iter().enumerate() {
             let viewer = observer.viewer;
             if !self.grants.contains(&viewer) {
                 return Err(EngineError::InvalidState("unauthorized world observer"));
@@ -296,20 +368,36 @@ impl<M: 'static> WorldMount<M> {
             contexts.insert(
                 viewer,
                 Appearance {
-                    preferences: program.preferences(surface, store.model(), Some(viewer)),
+                    last_index: index,
+                    preferences: program.preferences(
+                        surface,
+                        themes.read(store.model()),
+                        Some(viewer),
+                    ),
                     locale: observer.locale,
                     accessibility: observer.accessibility,
                     session: observer.session.clone(),
                 },
             );
         }
+        let tracker = crate::Tracker::default();
+        let model = if key.is_some() {
+            store.model().into()
+        } else {
+            tracker.read(store.model())
+        };
+        let all_visible = viewers.len() == self.grants.len();
+        let mut rebuilt = false;
         let changed = self.reconcile(
             store.revision(),
-            surface.world_dependency(store.model()),
+            !unchanged,
             &viewers,
             now,
             &contexts,
             |needed, mut plan, panels, history| {
+                // A plan visits all authorized branches, including the clocks
+                // of hidden logins. A style-only pass can omit these reads.
+                rebuilt = needed.len() == viewers.len() && (plan.is_some() || all_visible);
                 let mut groups: Vec<(&Appearance, Vec<Viewer>)> = Vec::new();
                 for v in needed {
                     let ctx = &contexts[v];
@@ -323,7 +411,7 @@ impl<M: 'static> WorldMount<M> {
                 let empty = groups.is_empty();
                 for (ctx, group) in groups {
                     let theme = program.surface_theme(surface, &ctx.preferences, ctx.accessibility);
-                    let view = surface.world_view_for(store.model(), &theme)?;
+                    let view = surface.world_view_for(model, &theme)?;
                     batch.extend(view.resolve_scoped(
                         &group,
                         ResolveContext {
@@ -343,7 +431,7 @@ impl<M: 'static> WorldMount<M> {
                     )?);
                 }
                 if empty {
-                    let view = surface.world_view(store.model())?;
+                    let view = surface.world_view_for(model, program.appearance())?;
                     view.resolve_scoped(
                         &[],
                         ResolveContext {
@@ -361,6 +449,21 @@ impl<M: 'static> WorldMount<M> {
                 Ok((batch, plan))
             },
         )?;
+        let content = if let Some(key) = key {
+            Content::Key(key)
+        } else {
+            let mut fields = tracker.finish();
+            if !rebuilt
+                && let Some(Content::Fields(previous)) = self.observed.as_ref().map(|o| &o.content)
+            {
+                fields.include(previous);
+            }
+            Content::Fields(fields)
+        };
+        self.observed = Some(Observed {
+            content,
+            theme_fields: themes.finish(),
+        });
         self.contexts = contexts;
         Ok(changed)
     }
@@ -381,7 +484,7 @@ impl<M: 'static> WorldMount<M> {
         let engine = &forma_render::Engine::default();
         let result = self.reconcile(
             revision,
-            None,
+            self.observed.is_some() || self.revision != Some(revision),
             viewers,
             now,
             &HashMap::new(),
@@ -405,6 +508,7 @@ impl<M: 'static> WorldMount<M> {
                 ))
             },
         )?;
+        self.observed = None;
         self.contexts.clear();
         Ok(result)
     }
@@ -443,10 +547,12 @@ impl<M: 'static> WorldMount<M> {
         let viewers: Vec<_> = observers.iter().map(|(o, _)| o.viewer).collect();
         let contexts = observers
             .iter()
-            .map(|(o, _)| {
+            .enumerate()
+            .map(|(i, (o, _))| {
                 (
                     o.viewer,
                     Appearance {
+                        last_index: i,
                         preferences: Default::default(),
                         locale: o.locale,
                         accessibility: o.accessibility,
@@ -457,7 +563,7 @@ impl<M: 'static> WorldMount<M> {
             .collect();
         let changed = self.reconcile(
             revision,
-            None,
+            self.observed.is_some() || self.revision != Some(revision),
             &viewers,
             now,
             &contexts,
@@ -500,6 +606,7 @@ impl<M: 'static> WorldMount<M> {
                 Ok((batch, plan))
             },
         )?;
+        self.observed = None;
         self.contexts = contexts;
         Ok(changed)
     }
@@ -507,7 +614,7 @@ impl<M: 'static> WorldMount<M> {
     fn reconcile(
         &mut self,
         revision: u64,
-        dependency: Option<ScopeKey>,
+        changed: bool,
         viewers: &[Viewer],
         now: Duration,
         contexts: &HashMap<Viewer, Appearance>,
@@ -552,8 +659,6 @@ impl<M: 'static> WorldMount<M> {
                 self.dormant.insert(viewer, instance);
             }
         }
-        let changed = self.revision != Some(revision)
-            && (dependency.is_none() || dependency != self.dependency);
         let needed: Vec<_> = viewers
             .iter()
             .copied()
@@ -587,9 +692,7 @@ impl<M: 'static> WorldMount<M> {
             }
         }
         let attempt = self.prepare(revision, &needed, changed, now, resolve);
-        if attempt.is_ok() {
-            self.dependency = dependency;
-        } else {
+        if attempt.is_err() {
             for v in &needed {
                 if let Some(old) = self.dormant.get_mut(v) {
                     old.suspend();

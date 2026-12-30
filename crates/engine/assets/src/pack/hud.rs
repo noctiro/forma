@@ -170,15 +170,14 @@ pub(super) fn write(
     let advances: std::collections::BTreeMap<_, _> = crate::spaces()
         .filter(|(_, n)| matches!(n, -4096 | -9 | 4096))
         .collect();
-    let feedback = json!({"providers":[
-        {"type":"space", "advances":advances},
-        {"type":"bitmap","file":"forma:ui/overlay.png","ascent":7,"height":8,"chars":[HUD_OVERLAY.to_string()]},
-        {"type":"bitmap","file":"forma:ui/cursors.png","ascent":7,"height":8,"chars":chars}
-    ]});
+    let feedback = vec![
+        json!({"type":"space", "advances":advances}),
+        json!({"type":"bitmap","file":"forma:ui/overlay.png","ascent":7,"height":8,"chars":[HUD_OVERLAY.to_string()]}),
+        json!({"type":"bitmap","file":"forma:ui/cursors.png","ascent":7,"height":8,"chars":chars}),
+    ];
+    write("assets/forma/font/tip.json", &super::font_json(feedback)?)?;
     write(
-        "assets/forma/font/tip.json",
-        &serde_json::to_vec(&feedback)?,
-    )?;
-    let font = json!({"providers":[{"type":"reference","id":"forma:ui"}]});
-    write("assets/forma/font/hud.json", &serde_json::to_vec(&font)?)
+        "assets/forma/font/hud.json",
+        &super::font_json(vec![json!({"type":"reference","id":"forma:ui"})])?,
+    )
 }

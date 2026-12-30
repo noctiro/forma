@@ -80,7 +80,13 @@ mod tests {
         use std::sync::Mutex;
         let seen = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&seen);
-        let p = Program::new(|| 0u32, |v, ()| *v += 1).world("w", move |v| {
+        let p = Program::new(
+            || 0u32,
+            |v, (), _| {
+                v.set(*v.read() + 1);
+            },
+        )
+        .world("w", move |v| {
             let capture = Arc::clone(&record);
             let list = View::compose(move |ctx| {
                 capture

@@ -216,7 +216,7 @@ impl Playback {
             {
                 let mut next = views.session.read(Clone::clone);
                 next.demo.music = player;
-                views.session.set(next);
+                views.session.replace(next);
             }
             Ok(())
         })

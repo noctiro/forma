@@ -19,7 +19,7 @@ mod tests {
         let hits = Arc::clone(&count);
         let p = Program::new(
             || (),
-            move |_, ()| {
+            move |_, (), _| {
                 hits.fetch_add(1, SeqCst);
             },
         )
@@ -48,9 +48,9 @@ mod tests {
         let h = Arc::clone(&hits);
         let app = Program::new(
             || 1usize,
-            move |kind, action| {
+            move |kind, action, _| {
                 h.store(action, SeqCst);
-                *kind += 1;
+                kind.set(*kind.read() + 1);
             },
         )
         .world("w", |kind| world::item("item").on_press(*kind));
@@ -267,7 +267,7 @@ mod tests {
         use forma_runtime::{Command, Effects, UpdateContext, UpdateSource, WorldScope};
         let count = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&count);
-        let app: Program<(), bool> = Program::with_context(
+        let app: Program<(), bool> = Program::new(
             || (),
             move |_, timer, ctx| {
                 let UpdateContext::World {

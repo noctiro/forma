@@ -143,7 +143,7 @@ impl Client {
                     _ => true,
                 };
                 if current {
-                    let loaded = Mount::read(&slot, mount).and_then(|(mount, doc)| {
+                    let loaded = Mount::read(&slot, mount, &self.inbox).and_then(|(mount, doc)| {
                         Mount::start(&slot, mount, self, doc, None).map(drop)
                     });
                     if loaded.is_ok() {
@@ -256,7 +256,7 @@ impl Client {
             drop(Mount::render(&slot, mount, self, None, now, None)?);
             return Ok(());
         }
-        let (mut mount, doc) = Mount::read(&slot, mount)?;
+        let (mut mount, doc) = Mount::read(&slot, mount, &self.inbox)?;
         if !mount.active(self.runtime()?) {
             mount.suspend();
             return Ok(());

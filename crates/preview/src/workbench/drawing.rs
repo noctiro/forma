@@ -12,6 +12,7 @@ pub(super) enum Draw<'a> {
 
 pub(super) struct Drawing {
     pub view: Resolved<WorkbenchAction>,
+    pub fields: forma_runtime::Dependencies,
     pub tracks: Tracks,
     pub next: Option<Duration>,
 }
@@ -25,7 +26,7 @@ pub(super) fn raw_drawing<A: 'static>(
     bind: impl Fn(A) -> WorkbenchAction + Send + Sync + 'static,
 ) -> DrawingBuilder {
     drawing(
-        move |state, _| {
+        move |state, _, _| {
             let mut tree = build(&state.environment)?;
             if state.environment.reduced_motion {
                 tree.reduce_motion();
@@ -37,7 +38,11 @@ pub(super) fn raw_drawing<A: 'static>(
 }
 
 pub(super) fn drawing<A>(
-    build: impl Fn(&Snapshot, &forma_render::Engine<'_>) -> Result<Node<A>, EngineError>
+    build: impl Fn(
+        &Snapshot,
+        &forma_render::Engine<'_>,
+        &forma_runtime::Tracker,
+    ) -> Result<Node<A>, EngineError>
     + Send
     + Sync
     + 'static,
@@ -51,7 +56,8 @@ pub(super) fn drawing<A>(
             Draw::Sample(state) => (state, &fallback),
             Draw::Live(host, engine) => (&host.state, engine),
         };
-        let mut view = Resolved::bind(build(state, engine)?, &bind);
+        let tracker = forma_runtime::Tracker::default();
+        let mut view = Resolved::bind(build(state, engine, &tracker)?, &bind);
         let (tracks, next) = match pass {
             Draw::Sample(_) => (Tracks::default(), None),
             Draw::Live(host, engine) => {
@@ -64,7 +70,12 @@ pub(super) fn drawing<A>(
                 host.retarget_view(view.tree_mut(), &layout)?
             }
         };
-        Ok(Drawing { view, tracks, next })
+        Ok(Drawing {
+            view,
+            tracks,
+            next,
+            fields: tracker.finish(),
+        })
     })
 }
 

@@ -143,15 +143,23 @@ impl Package {
 #[cfg(forma_bundled)]
 #[macro_export]
 macro_rules! packaged {
-    () => {{
+    (@marker $role:literal) => {{
         #[used]
-        static BUNDLE_ID: &str = ::core::concat!("forma:bundle/",::core::env!("FORMA_PACK_SHA1"),"/",::core::env!("FORMA_BUNDLE_ROLE"),"/index-",::core::env!("FORMA_INDEX_VERSION"),"/");
+        static BUNDLE_ID: &str = $crate::__bundle_concat!(
+            "forma:bundle/", ::core::env!("FORMA_PACK_SHA1"), "/", $role,
+            "/index-", $crate::forma::assets::INDEX_VERSION, "/",
+            $crate::forma::assets::verify::PLUGIN_RUNTIME, "/",
+        );
         ::core::hint::black_box(BUNDLE_ID);
+    }};
+    () => {{
         ::core::cfg_select! {
             forma_package = "indexed" => {
+                $crate::packaged!(@marker "indexed");
                 $crate::Package::new(::core::include_bytes!(::core::env!("FORMA_INDEX")), ::core::env!("FORMA_PACK_SHA1"))
             }
             forma_package = "shared" => {
+                $crate::packaged!(@marker "shared");
                 $crate::Package::shared(::core::env!("FORMA_PACK_SHA1"))
             }
             _ => { ::core::compile_error!("missing Forma package role on the final plugin library") }

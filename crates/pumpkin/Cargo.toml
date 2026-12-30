@@ -15,6 +15,7 @@ workspace = true
 forma-assets = { workspace = true, features = ["verify"] }
 forma-i18n.workspace = true
 bytes.workspace = true
+const-str.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true
 forma.workspace = true

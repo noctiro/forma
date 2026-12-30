@@ -13,7 +13,7 @@ If the plugin loads but the UI is missing, start with [troubleshooting](#trouble
 ## Build requirements
 
 - Use **Minecraft Java 26.4.1** (protocol 779) with the [pinned Pumpkin 0.3.1 build](../Cargo.toml). Older clients need a compatible protocol translator.
-- Rebuild the native plugins and any shared host for Pumpkin plugin API 17. Pumpkin rejects libraries built for a different API version.
+- Rebuild the native plugins and any shared host together for Pumpkin plugin API 17. The observable runtime changes the shared Rust types even when the ZIP and glyph index stay byte-for-byte identical. Use `package` to refresh the libraries. A pack-only build rejects an existing library with an incompatible runtime marker.
 - Use the [same Rust toolchain](../rust-toolchain.toml), operating system and architecture for Pumpkin and its native plugins.
 - The following steps assume sibling directories named `forma/` and `my-plugin/`. Run the commands from `my-plugin/`.
 

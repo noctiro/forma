@@ -29,24 +29,24 @@ struct Model {
     volume: u32,
 }
 
-fn update(s: &mut Model, msg: Msg) -> Effects<Msg> {
+fn update(s: &mut Transaction<'_, Model>, msg: Msg, _: UpdateContext) -> Effects<Msg> {
     match msg {
         Msg::Dialog => return Command::OpenPage("profile".into()).into(),
         Msg::Submit(values) => {
             if let Some(values) = values {
-                s.muted = values.bool("mute").unwrap_or_default();
+                s.edit(|s| s.muted = values.bool("mute").unwrap_or_default());
             }
             return Command::Back.into();
         }
         Msg::Begin => return Command::After(Duration::from_millis(120), Msg::Finished).into(),
-        Msg::Finished => s.finished = true,
-        Msg::Invalid => s.invalid = true,
-        Msg::Volume(value) => s.volume = value,
+        Msg::Finished => s.edit(|s| s.finished = true),
+        Msg::Invalid => s.edit(|s| s.invalid = true),
+        Msg::Volume(value) => s.edit(|s| s.volume = value),
     }
     Effects::none()
 }
 
-fn view(model: &Model) -> View<'_, Msg> {
+fn view(model: Read<'_, Model>) -> View<'_, Msg> {
     if model.invalid {
         return text("Invalid").key("");
     }
@@ -183,8 +183,8 @@ fn commands_after_navigation_reject_the_whole_update_before_effects_run() {
     let observed = Arc::clone(&saved);
     let app = Program::new(
         || 0,
-        |count, ()| {
-            *count += 1;
+        |count, (), _| {
+            count.set(*count.read() + 1);
             Effects::none()
                 .then(Command::External(()))
                 .then(Command::ClosePage)
@@ -224,13 +224,13 @@ fn navigating_during_a_timer_batch_discards_the_remaining_messages() {
     }
     let app = Program::new(
         || false,
-        |changed, msg| match msg {
+        |changed, msg, _| match msg {
             Action::Start => Effects::none()
                 .then(Command::After(Duration::ZERO, Action::Leave))
                 .then(Command::After(Duration::ZERO, Action::Stale)),
             Action::Leave => Command::OpenPage("result".into()).into(),
             Action::Stale => {
-                *changed = true;
+                changed.set(true);
                 Effects::none()
             }
         },
@@ -305,7 +305,8 @@ fn wheel_scroll_rebuilds_the_lazy_rows_in_a_program() {
     // A model clone would retain another strong reference to the sentinel.
     let sentinel = Arc::new(());
     let model = (data, Arc::clone(&sentinel));
-    let app = Program::new(move || model.clone(), |_, _: ()| {}).screen("list", |(rows, _)| {
+    let app = Program::new(move || model.clone(), |_, _: (), _| {}).screen("list", |state| {
+        let (rows, _) = state.model();
         stack([virtual_list(rows, |key| {
             text(key.to_owned()).font(Font::baked_charset("0123456789"))
         })
@@ -375,7 +376,8 @@ fn keyboard_reveals_variable_height_rows_with_display_only_keys() {
         }
     }
     let data = VirtualList::new((0..40).map(|n| (Key(n), 22 + n % 3))).unwrap();
-    let app = Program::new(move || data.clone(), |_, _: ()| {}).screen("list", |rows| {
+    let app = Program::new(move || data.clone(), |_, _: (), _| {}).screen("list", |rows| {
+        let rows = rows.model();
         virtual_list(rows, |_| stack([button("Open").key("open").on_press(())]))
             .height(46)
             .key("rows")
@@ -418,7 +420,7 @@ fn focus_is_one_shot_visual_updates_preserve_input_and_close_ends_history() {
     }
     let app = Program::new(
         || (),
-        |_, action| -> Effects<Action> {
+        |_, action, _| -> Effects<Action> {
             match action {
                 Action::Focus => Command::Focus(NodeId::new("page").child("second")),
                 Action::Open => Command::OpenPage("other".into()),
@@ -507,7 +509,7 @@ fn reopening_a_surface_is_independent_and_back_restores_the_previous_viewport() 
     let data = VirtualList::new((0..12).map(|n| (n, 22))).unwrap();
     let app = Program::new(
         move || data.clone(),
-        |_, message| -> Effects<Action> {
+        |_, message, _| -> Effects<Action> {
             match message {
                 Action::Open => Command::OpenPage("list".into()),
                 Action::Back => Command::Back,
@@ -516,6 +518,7 @@ fn reopening_a_surface_is_independent_and_back_restores_the_previous_viewport() 
         },
     )
     .screen("list", |rows| {
+        let rows = rows.model();
         column([
             virtual_list(rows, |key| {
                 text(key.to_string()).font(Font::baked_charset("0123456789"))
@@ -564,7 +567,8 @@ fn quick_and_full_checks_visit_the_declared_windows() {
     use forma::preview::Coverage;
     let data = VirtualList::new((0..60).map(|n| (n, 22))).unwrap();
     let program = |rows: VirtualList<i32>| {
-        Program::new(move || rows.clone(), |_, _: ()| {}).screen("list", |rows| {
+        Program::new(move || rows.clone(), |_, _: (), _| {}).screen("list", |rows| {
+            let rows = rows.model();
             virtual_list(rows, |key| {
                 if *key == 14 {
                     View::compose(|_| Err(EngineError::InvalidState("row fourteen")))
@@ -606,7 +610,7 @@ fn commands_position_a_list_by_key_then_by_pixels() {
     let data = VirtualList::new((0..50).map(|n| (n, 20))).unwrap();
     let app = Program::new(
         move || data.clone(),
-        |_, relative| {
+        |_, relative, _| {
             if relative {
                 Command::ScrollBy(NodeId::new("page").child("rows"), [0, 100])
             } else {
@@ -618,6 +622,7 @@ fn commands_position_a_list_by_key_then_by_pixels() {
         },
     )
     .screen("page", |rows| {
+        let rows = rows.model();
         column([
             virtual_list(rows, |key| {
                 text(key.to_string()).font(Font::baked_charset("0123456789"))
@@ -656,10 +661,10 @@ fn live_dialog_ticks_and_its_exit_bypasses_the_reducer() {
     }
     let app = Program::new(
         || false,
-        |done, msg| match msg {
+        |done, msg, _| match msg {
             Action::Begin => Command::After(Duration::from_millis(50), Action::Done).into(),
             Action::Done => {
-                *done = true;
+                done.set(true);
                 Effects::none()
             }
             Action::Unexpected => panic!("dedicated exit must not dispatch"),
@@ -720,7 +725,7 @@ fn back_restores_the_scrolled_opener_and_an_explicit_reset_wins() {
     }
     let app = Program::new(
         || (),
-        |_, action| match action {
+        |_, action, _| match action {
             Action::Open => Command::OpenPage("next".into()),
             Action::Back => Command::Back,
             Action::Reset => {
@@ -776,7 +781,8 @@ fn back_restores_the_scrolled_opener_and_an_explicit_reset_wins() {
 #[test]
 fn one_wheel_event_moves_a_virtual_list_and_its_retained_parent() {
     let data = VirtualList::new((0..5).map(|n| (n, 20))).unwrap();
-    let app = Program::new(move || data.clone(), |_, _: ()| {}).screen("page", |rows| {
+    let app = Program::new(move || data.clone(), |_, _: (), _| {}).screen("page", |rows| {
+        let rows = rows.model();
         let inner = virtual_list(rows, |n| text(n.to_string()))
             .height(60)
             .key("rows")
@@ -844,7 +850,7 @@ fn mixed_wheel_keeps_the_retained_parents_new_destination_after_rebuilding_rows(
     ] {
         let app = Program::new(
             || VirtualList::new((0..5).map(|i| (i, 20))).unwrap(),
-            |_, _: ()| {},
+            |_, _: (), _| {},
         );
         fn view(rows: &VirtualList<i32>, behavior: ScrollBehavior) -> View<'_, ()> {
             let inner = virtual_list(rows, |n| text(n.to_string()))
@@ -860,12 +866,12 @@ fn mixed_wheel_keeps_the_retained_parents_new_destination_after_rebuilding_rows(
         let app = if world {
             app.world("panel", move |rows| {
                 world::panel_with(
-                    view(rows, behavior),
+                    view(rows.model(), behavior),
                     world::PanelOptions::new().resolution([200, 100]),
                 )
             })
         } else {
-            app.screen("page", move |rows| view(rows, behavior))
+            app.screen("page", move |rows| view(rows.model(), behavior))
         };
         let mut s = Workbench::program("Nested", app)
             .unwrap()
@@ -923,9 +929,10 @@ fn mixed_wheel_keeps_the_retained_parents_new_destination_after_rebuilding_rows(
 fn a_mixed_reversal_cancels_a_flight_even_when_the_binding_keeps_the_same_rows() {
     let app = Program::new(
         || VirtualList::new((0..5).map(|i| (i, 20))).unwrap(),
-        |_, _: ()| {},
+        |_, _: (), _| {},
     )
     .screen("page", |rows| {
+        let rows = rows.model();
         let inner = virtual_list(rows, |_| text("Row"))
             .key("rows")
             .size(100, 60)
@@ -960,8 +967,9 @@ fn full_check_visits_every_viewer_of_an_explicit_viewport_sample() {
     use forma::preview::Coverage;
     let rows = VirtualList::new((0..60).map(|n| (n, 20))).unwrap();
     let data = rows.clone();
-    let program = Program::new(move || (data.clone(), false), |_, _: ()| {})
-        .screen_for_viewer("list", |(rows, special), viewer| {
+    let program = Program::new(move || (data.clone(), false), |_, _: (), _| {})
+        .screen_for_viewer("list", |state, viewer| {
+            let (rows, special) = state.model();
             virtual_list(rows, move |key| {
                 if viewer.player == PlayerId(2) && *special && *key == 14 {
                     View::compose(|_| Err(EngineError::InvalidState("sample row fourteen")))
@@ -992,9 +1000,10 @@ fn full_check_visits_every_viewer_of_an_explicit_viewport_sample() {
 fn queued_wheels_follow_only_the_original_client_point_and_viewport() {
     let app = Program::new(
         || VirtualList::new((0..30).map(|i| (i, 20))).unwrap(),
-        |_, _: ()| {},
+        |_, _: (), _| {},
     )
     .screen("page", |rows| {
+        let rows = rows.model();
         stack([virtual_list(rows, |_| text("Row"))
             .key("rows")
             .size(100, 60)])
@@ -1030,9 +1039,10 @@ fn queued_wheels_follow_only_the_original_client_point_and_viewport() {
 fn queued_wheel_cannot_jump_from_a_scrolled_out_child_to_its_parent() {
     let app = Program::new(
         || VirtualList::new((0..5).map(|i| (i, 20))).unwrap(),
-        |_, _: ()| {},
+        |_, _: (), _| {},
     )
     .screen("page", |rows| {
+        let rows = rows.model();
         let inner = virtual_list(rows, |i| text(i.to_string()))
             .key("rows")
             .size(100, 60);
@@ -1060,7 +1070,7 @@ fn queued_wheel_cannot_jump_from_a_scrolled_out_child_to_its_parent() {
 
 #[test]
 fn an_unconsumed_wheel_request_never_changes_hover() {
-    let program = Program::new(|| (), |_, _: ()| {}).screen("page", |_| {
+    let program = Program::new(|| (), |_, _: (), _| {}).screen("page", |_| {
         list((0..6).map(|i| button("Open").key(i).size(80, 24).on_press(())))
             .size(80, 48)
             .key("rows")
@@ -1081,9 +1091,9 @@ fn a_controlled_list_scrolls_back_from_its_clamped_end() {
     let observed = std::sync::Arc::clone(&position);
     let program = Program::new(
         || ScrollPosition::new([0, 400]),
-        move |p, request: ScrollRequest| {
+        move |p, request: ScrollRequest, _| {
             *observed.lock().unwrap() = Some((request.current.offset, request.proposed.offset));
-            *p = request.proposed;
+            p.set(request.proposed);
         },
     )
     .screen("page", |position| {
@@ -1091,7 +1101,7 @@ fn a_controlled_list_scrolls_back_from_its_clamped_end() {
             .size(80, 48)
             .key("rows")
             .scrollable(ScrollAxis::Vertical)
-            .controlled_scroll(position.clone(), |request| request);
+            .controlled_scroll(position.model().clone(), |request| request);
         stack([list])
     });
     let mut s = Workbench::program("Controlled", program)
@@ -1109,7 +1119,7 @@ fn a_controlled_list_scrolls_back_from_its_clamped_end() {
 fn commands_are_ordered_and_restore_the_actual_top_row() {
     let app = Program::new(
         || VirtualList::new((0..50).map(|i| (i, 20))).unwrap(),
-        |rows, op: u8| {
+        |rows, op: u8, _| {
             let id = NodeId::new("page").child("rows");
             match op {
                 0 => Effects::from(Command::scroll_to(
@@ -1119,7 +1129,7 @@ fn commands_are_ordered_and_restore_the_actual_top_row() {
                 .then(Command::scroll_by(&id, [0, 20])),
                 1 => Command::scroll_to(&id, [0, 200]).into(),
                 2 => {
-                    *rows = VirtualList::new((-1..50).map(|i| (i, 20))).unwrap();
+                    rows.replace(VirtualList::new((-1..50).map(|i| (i, 20))).unwrap());
                     Effects::none()
                 }
                 _ => Effects::from(Command::scroll_to(
@@ -1131,6 +1141,7 @@ fn commands_are_ordered_and_restore_the_actual_top_row() {
         },
     )
     .screen("page", |rows| {
+        let rows = rows.model();
         column([
             virtual_list(rows, |_| text("row"))
                 .height(60)
@@ -1177,7 +1188,7 @@ fn viewer_switch_preserves_local_state_and_consumes_send_only_timers_once() {
         Start,
         Done(Cell<u32>),
     }
-    let app = Program::with_context(
+    let app = Program::new(
         || 0u32,
         |count, msg, ctx| {
             assert_eq!(ctx.viewer().unwrap().player, PlayerId(1));
@@ -1186,7 +1197,7 @@ fn viewer_switch_preserves_local_state_and_consumes_send_only_timers_once() {
                     Command::After(Duration::from_millis(20), Action::Done(Cell::new(1))).into()
                 }
                 Action::Done(n) => {
-                    *count += n.get();
+                    count.set(*count.read() + n.get());
                     Effects::none()
                 }
             }
@@ -1195,7 +1206,7 @@ fn viewer_switch_preserves_local_state_and_consumes_send_only_timers_once() {
     .screen_for_viewer("page", |count, viewer| {
         column([
             button("Start").key("go").on_input(|_| Action::Start),
-            text(format!("{}-{count}", viewer.player.0)).key("who"),
+            text(format!("{}-{}", viewer.player.0, *count)).key("who"),
         ])
         .key("root")
     })
@@ -1239,9 +1250,10 @@ fn viewer_switch_preserves_local_state_and_consumes_send_only_timers_once() {
 fn scrollbar_and_paging_move_a_text_only_document() {
     let app = Program::new(
         || VirtualList::new((0..60).map(|i| (i, 20))).unwrap(),
-        |_, ()| {},
+        |_, (), _| {},
     )
     .screen("page", |rows| {
+        let rows = rows.model();
         row([
             virtual_list(rows, |_| text("Row"))
                 .key("rows")
@@ -1292,9 +1304,10 @@ fn world_scroll_scope_survives_player_switch_and_reconnect() {
     {
         let program = Program::new(
             || VirtualList::new((0..20).map(|i| (i, 20))).unwrap(),
-            |_, _: ()| {},
+            |_, _: (), _| {},
         )
         .world("panel", |rows| {
+            let rows = rows.model();
             world::panel_with(
                 virtual_list(rows, |_| text("row"))
                     .key("list")
@@ -1365,7 +1378,7 @@ fn world_scroll_scope_survives_player_switch_and_reconnect() {
 fn nested_node_alignment_and_follow_use_the_published_position() {
     let program = Program::new(
         || 4u16,
-        |count, op: u8| {
+        |count, op: u8, _| {
             let list = NodeId::new("page").child("list");
             match op {
                 0 => Command::scroll_to(
@@ -1375,7 +1388,7 @@ fn nested_node_alignment_and_follow_use_the_published_position() {
                 .into(),
                 1 => Command::scroll_to(&list, ScrollTarget::End).into(),
                 _ => {
-                    *count += 1;
+                    count.set(*count.read() + 1);
                     Effects::none()
                 }
             }
@@ -1384,7 +1397,7 @@ fn nested_node_alignment_and_follow_use_the_published_position() {
     .screen("page", |count| {
         let body = column((0..*count).map(|i| text("row").key(i).size(100, 20)))
             .key("body")
-            .size(100, count * 20);
+            .size(100, *count * 20);
         column([
             scroll_view(ScrollAxis::Vertical, body)
                 .key("list")
@@ -1433,13 +1446,18 @@ fn nested_node_alignment_and_follow_use_the_published_position() {
 
 #[test]
 fn quantity_controls_prepare_digits_before_the_first_increment() {
-    let program =
-        Program::new(|| 9_u32, |value: &mut u32, next| *value = next).screen("order", |value| {
-            column([
-                stepper(0..=64, *value, |n| n).key("quantity"),
-                item_slot(NativeAsset::item("minecraft:item/diamond"), *value as u16).key("stack"),
-            ])
-        });
+    let program = Program::new(
+        || 9_u32,
+        |value, next, _| {
+            value.set(next);
+        },
+    )
+    .screen("order", |value| {
+        column([
+            stepper(0..=64, *value, |n| n).key("quantity"),
+            item_slot(NativeAsset::item("minecraft:item/diamond"), *value as u16).key("stack"),
+        ])
+    });
     let mut player = Workbench::program("Order", program)
         .unwrap()
         .into_session()
@@ -1474,9 +1492,10 @@ fn raw_motion_is_independent_of_program_registration_and_survives_remounts() {
     use forma::model::{Effect, Node, Oscillator, Rect, Wave};
     for mixed in [false, true] {
         let base = if mixed {
-            let program: Program<(), ()> = Program::new(|| (), |_, _| ()).screen("start", |_| {
-                View::compose(|ctx| Ok(ctx.node().size(12, 12)))
-            });
+            let program: Program<(), ()> = Program::new(|| (), |_, _, _| ())
+                .screen("start", |_| {
+                    View::compose(|ctx| Ok(ctx.node().size(12, 12)))
+                });
             Workbench::program("mixed", program).unwrap()
         } else {
             Workbench::new("raw")
@@ -1540,7 +1559,7 @@ fn raw_motion_is_independent_of_program_registration_and_survives_remounts() {
 #[test]
 fn viewport_samples_may_target_only_one_motion_layout() {
     let build = |key: &'static str| {
-        let program = Program::new(|| (), |_, ()| {})
+        let program = Program::new(|| (), |_, (), _| {})
             .screen("page", |_| {
                 View::compose(|ctx| {
                     let root = ctx.node().size(80, 40);
@@ -1585,7 +1604,7 @@ fn a_rejected_wheel_never_commits_child_effects_and_navigation_ends_the_batch() 
         let log = Arc::clone(&external);
         let app = Program::new(
             || (),
-            move |_, msg: Action| -> Effects<Action, ()> {
+            move |_, msg: Action, _| -> Effects<Action, ()> {
                 match msg {
                     Action::Child if navigate => Command::OpenPage("next".into()).into(),
                     Action::Child => {
@@ -1643,15 +1662,15 @@ fn failed_external_keeps_accepted_model_and_earlier_timer_but_stops_navigation()
     }
     let app = Program::new(
         || 0,
-        |model, msg| match msg {
+        |model, msg, _| match msg {
             Action::Save => {
-                *model = 1;
+                model.set(1);
                 Effects::from(Command::After(Duration::from_millis(7), Action::Fired))
                     .then(Command::External(()))
                     .then(Command::OpenPage("next".into()))
             }
             Action::Fired => {
-                *model += 1;
+                model.set(*model.read() + 1);
                 Effects::none()
             }
         },
@@ -1687,7 +1706,7 @@ fn failed_external_keeps_accepted_model_and_earlier_timer_but_stops_navigation()
 fn live_dialog_acknowledges_replay_after_publishing() {
     let app = Program::new(
         || (),
-        |_, (): ()| -> Effects<()> {
+        |_, (): (), _| -> Effects<()> {
             Command::Animation(
                 AnimationId(NodeId::new("page").child("mark")),
                 AnimationCommand::Replay,
@@ -1747,7 +1766,7 @@ fn host_preconditions_are_checked_before_delivering_external_commands() {
     let log = Arc::clone(&calls);
     let app = Program::new(
         || (),
-        |(), open| {
+        |_, open, _| {
             Effects::from(Command::External(())).then(if open {
                 Command::OpenPage("self".into())
             } else {
@@ -1755,7 +1774,7 @@ fn host_preconditions_are_checked_before_delivering_external_commands() {
             })
         },
     )
-    .screen("self", |()| {
+    .screen("self", |_| {
         column([
             button("Push").key("push").on_press(true),
             button("Delay").key("delay").on_press(false),
@@ -1796,12 +1815,12 @@ fn host_preconditions_are_checked_before_delivering_external_commands() {
 fn picker_popup_belongs_to_one_player_and_commits_only_on_selection() {
     let app = Program::new(
         || (1, 0),
-        |state, (key, increment)| {
-            state.0 = key;
-            state.1 += increment;
+        |state, (key, increment), _| {
+            state.set((key, state.read().1 + increment));
         },
     )
-    .screen("choices", |&(active, count)| {
+    .screen("choices", |state| {
+        let (active, count) = *state;
         column([
             Ui::<design::LiquidGlass>::default()
                 .picker([(1, "First"), (2, "Second")], active, |v| v)
@@ -1881,43 +1900,49 @@ fn picker_popup_belongs_to_one_player_and_commits_only_on_selection() {
 fn live_dialog_samples_temporary_content_and_retires_it_on_unmount() {
     use forma::foundation::Binding;
     struct Draft;
-    let app = Program::new(|| true, |shown, value| *shown = value)
-        .sample(false)
-        .native_dialog(
-            "notice",
-            NativeDialogMode::Live {
-                exit: NodeId::new("page").child("exit"),
-            },
-            |&shown| {
-                let ui = Ui::<Standard>::default();
-                let mut controls = vec![
-                    ui.button("Exit", false).size(64, 24).key("exit"),
-                    ui.button("Toggle", !shown)
-                        .size(96, 24)
-                        .at(72, 0)
-                        .key("toggle"),
-                ];
-                if shown {
-                    controls.push(
-                        View::compose(move |ctx| {
-                            let (draft, value) = ctx.local::<Draft>();
-                            let pending = value.is_some();
-                            if !pending {
-                                ctx.sample_local(&draft, || Draft);
-                            }
-                            ctx.compose(ui.button_with(
-                                if pending { "Preview" } else { "Edit" },
-                                Binding::new(move |_| draft.set(Draft)),
-                            ))
-                        })
-                        .key("edit")
-                        .size(96, 24)
-                        .at(0, 32),
-                    );
-                }
-                stack(controls).key("page")
-            },
-        );
+    let app = Program::new(
+        || true,
+        |shown, value, _| {
+            shown.set(value);
+        },
+    )
+    .sample(false)
+    .native_dialog(
+        "notice",
+        NativeDialogMode::Live {
+            exit: NodeId::new("page").child("exit"),
+        },
+        |shown| {
+            let shown = *shown;
+            let ui = Ui::<Standard>::default();
+            let mut controls = vec![
+                ui.button("Exit", false).size(64, 24).key("exit"),
+                ui.button("Toggle", !shown)
+                    .size(96, 24)
+                    .at(72, 0)
+                    .key("toggle"),
+            ];
+            if shown {
+                controls.push(
+                    View::compose(move |ctx| {
+                        let (draft, value) = ctx.local::<Draft>();
+                        let pending = value.is_some();
+                        if !pending {
+                            ctx.sample_local(&draft, || Draft);
+                        }
+                        ctx.compose(ui.button_with(
+                            if pending { "Preview" } else { "Edit" },
+                            Binding::new(move |_| draft.set(Draft)),
+                        ))
+                    })
+                    .key("edit")
+                    .size(96, 24)
+                    .at(0, 32),
+                );
+            }
+            stack(controls).key("page")
+        },
+    );
     let mut session = Workbench::program("Live", app)
         .unwrap()
         .into_session()
@@ -1939,4 +1964,152 @@ fn live_dialog_samples_temporary_content_and_retires_it_on_unmount() {
         );
     }
     assert_eq!(node(&frame, "page/edit").unwrap()["label"], "Edit");
+}
+
+#[test]
+fn a_program_commit_cannot_suppress_a_raw_comparison_screen() {
+    use forma::model::Node;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let online = Arc::new(AtomicBool::new(false));
+    let status = Arc::clone(&online);
+    let program = Program::new(
+        || false,
+        |tx, (), _| {
+            tx.set(true);
+        },
+    )
+    .screen("control", |_| button("Start").key("start").on_press(()));
+    let mut session = Workbench::program("Mixed", program)
+        .unwrap()
+        .screen(
+            "status",
+            "Status",
+            move |_| {
+                let key = if status.load(Ordering::Relaxed) {
+                    "online"
+                } else {
+                    "offline"
+                };
+                Node::new(key).size(20, 20).on_click(())
+            },
+            |_, ()| Ok(()),
+        )
+        .into_session()
+        .unwrap();
+    session.open(1).unwrap();
+    let _ = render(&mut session).unwrap();
+    session.compare(Some(1)).unwrap();
+    let _ = render(&mut session).unwrap();
+    session.open(0).unwrap();
+    let first = render(&mut session).unwrap();
+    assert!(node(&first["peer"], "offline").is_some());
+    online.store(true, Ordering::Relaxed);
+    session
+        .dispatch(generation(&first).unwrap(), index(&first, "start").unwrap())
+        .unwrap();
+    let next = render(&mut session).unwrap();
+    assert!(node(&next["peer"], "online").is_some());
+}
+
+#[test]
+fn unrelated_program_updates_reuse_the_idle_preview_frame() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    #[derive(Observable, Clone, Default)]
+    struct Game {
+        points: u32,
+        clock: u32,
+    }
+    let builds = Arc::new(AtomicUsize::default());
+    let calls = Arc::clone(&builds);
+    let app = Program::new(Game::default, |tx, goal: bool, _| {
+        if goal {
+            tx.set_points(*tx.points() + 1);
+        } else {
+            tx.set_clock(*tx.clock() + 1);
+        }
+    })
+    .screen("score", move |s| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        column([
+            button("Clock").key("tick").on_press(false),
+            button("Goal").key("goal").on_press(true),
+            text(s.points().to_string()).key("value").font(Font::Native),
+        ])
+        .key("root")
+    });
+    let mut session = Workbench::program("Match", app)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let mut frame = render(&mut session).unwrap();
+    let initial = builds.load(Ordering::Relaxed);
+    for (button, expected) in [
+        ("root/tick", initial),
+        ("root/tick", initial),
+        ("root/goal", initial + 1),
+    ] {
+        session
+            .dispatch(generation(&frame).unwrap(), index(&frame, button).unwrap())
+            .unwrap();
+        frame = render(&mut session).unwrap();
+        assert_eq!(builds.load(Ordering::Relaxed), expected);
+    }
+    assert_eq!(node(&frame, "root/value").unwrap()["label"], "1");
+}
+
+#[test]
+fn unrelated_writes_do_not_skip_active_or_paused_animation_samples() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    #[derive(Observable, Clone, Default)]
+    struct Game {
+        clock: u32,
+    }
+    let builds = Arc::new(AtomicUsize::default());
+    let calls = Arc::clone(&builds);
+    let app = Program::new(Game::default, |tx, pause: bool, _| -> Effects<bool> {
+        tx.set_clock(tx.clock() + 1);
+        if pause {
+            return Command::Animation(
+                AnimationId(NodeId::new("root").child("mark")),
+                AnimationCommand::Pause,
+            )
+            .into();
+        }
+        Effects::none()
+    })
+    .screen("game", move |_| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        column([
+            button("Tick").key("tick").on_press(false),
+            button("Pause").key("pause").on_press(true),
+            text("Moving")
+                .key("mark")
+                .animate(Animation::fade_in().duration_ms(500)),
+        ])
+        .key("root")
+    });
+    let mut session = Workbench::program("Match", app)
+        .unwrap()
+        .into_session()
+        .unwrap();
+    let mut frame = render(&mut session).unwrap();
+    assert!(session.timing().frame_update.is_some());
+    for button in ["root/tick", "root/pause", "root/tick", "root/tick"] {
+        let before = builds.load(Ordering::Relaxed);
+        session
+            .dispatch(generation(&frame).unwrap(), index(&frame, button).unwrap())
+            .unwrap();
+        frame = render(&mut session).unwrap();
+        assert_eq!(builds.load(Ordering::Relaxed), before + 1);
+    }
+    assert!(session.timing().frame_update.is_none());
 }

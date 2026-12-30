@@ -235,8 +235,13 @@ fn a_large_variable_height_list_rebuilds_only_its_window_and_keeps_the_anchor() 
 
 #[test]
 fn program_names_and_model_revisions_are_isolated() {
-    let app = Program::new(|| 0, |n: &mut i32, delta: i32| *n += delta)
-        .screen("first", |count| text(count.to_string()));
+    let app = Program::new(
+        || 0,
+        |n, delta: i32, _| {
+            n.set(*n.read() + delta);
+        },
+    )
+    .screen("first", |count| text(count.to_string()));
     let mut a = app.store();
     let b = app.store();
     let _ = a.update(&app, 3).unwrap();
@@ -326,7 +331,7 @@ fn independent_availability_modifiers_and_invalid_control_ranges() {
 #[test]
 fn both_hosts_reject_unmountable_commands_before_publishing() {
     use std::time::Duration;
-    let app = Program::new(|| (), |_, _: ()| {})
+    let app = Program::new(|| (), |_, _: (), _| {})
         .screen("main", |_| text("Page"))
         .world("board", |_| world::panel(text("Score")));
     let timer: Effects<()> = Command::After(Duration::from_secs(1), ()).into();
@@ -347,7 +352,7 @@ fn both_hosts_reject_unmountable_commands_before_publishing() {
     let batch: Effects<(), &str> = Effects::none()
         .then(Command::External("save"))
         .then(Command::ClosePage);
-    let app = Program::new(|| (), |_, _: ()| Effects::<(), &str>::none())
+    let app = Program::new(|| (), |_, _: (), _| Effects::<(), &str>::none())
         .screen("main", |_| text("Page"));
     assert!(batch.validate(&app, &"main".into()).is_ok());
 }
@@ -539,7 +544,7 @@ fn controlled_rows_propose_anchors_and_are_not_moved_locally() {
 
 #[test]
 fn world_options_reject_unsupported_control_paths_and_navigation() {
-    let p = Program::new(|| (), |_, _: ()| {})
+    let p = Program::new(|| (), |_, _: (), _| {})
         .world("notice", |_| {
             world::panel_with(
                 button("Press").on_press(()),
@@ -579,7 +584,7 @@ fn world_options_reject_unsupported_control_paths_and_navigation() {
 
 #[test]
 fn a_position_command_wins_once_even_when_it_repeats_the_initial_offset() {
-    let program = Program::new(|| (), |_, _: ()| {}).screen("page", |_| {
+    let program = Program::new(|| (), |_, _: (), _| {}).screen("page", |_| {
         let rows = list((0..6).map(|n| text("Row").key(n).size(80, 24)))
             .size(80, 48)
             .key("rows")
@@ -665,7 +670,7 @@ fn ranges_use_the_entire_document_and_survive_reorder() {
 
 #[test]
 fn personal_world_requires_observer_context() {
-    let app = Program::new(|| (), |_, ()| {}).world("board", |_| {
+    let app = Program::new(|| (), |_, (), _| {}).world("board", |_| {
         world::for_viewer(|_| world::panel(text("private")))
     });
     app.validate().unwrap();
@@ -681,7 +686,7 @@ fn personal_world_requires_observer_context() {
 #[test]
 fn retained_wheel_updates_the_bar_and_suspends_follow_before_another_action() {
     let id = NodeId::new("page").child("rows");
-    let program = Program::new(|| (), |_, _: ()| {}).screen("page", {
+    let program = Program::new(|| (), |_, _: (), _| {}).screen("page", {
         let id = id.clone();
         move |_| {
             row([
@@ -730,7 +735,7 @@ fn retained_wheel_updates_the_bar_and_suspends_follow_before_another_action() {
 
 #[test]
 fn only_pages_are_navigation_destinations() {
-    let app = Program::new(|| (), |_, _: ()| ())
+    let app = Program::new(|| (), |_, _: (), _| ())
         .screen("home", |_| text("Home"))
         .hud("score", HudPlacement::default(), |_| text("Score"))
         .world("board", |_| world::panel(text("Board")))

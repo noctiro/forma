@@ -551,8 +551,10 @@ impl PreviewState<DemoPreview> for DemoPlayer {
             }
             (Showcase::SharedMatch { .. }, Action::Score(change)) => {
                 let program: forma::runtime::Program<_, _> =
-                    forma::runtime::Program::new(matchday::Score::default, |score, change| {
-                        score.apply(change);
+                    forma::runtime::Program::new(matchday::Score::default, |score, change, _| {
+                        let mut next = *score.read();
+                        next.apply(change);
+                        score.set(next);
                         forma::runtime::Effects::none()
                     });
                 let _ = ctx

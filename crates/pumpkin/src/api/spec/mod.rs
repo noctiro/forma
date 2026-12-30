@@ -54,7 +54,36 @@ pub(super) struct Document {
     pub view: Arc<Declaration>,
     pub actions: Option<Arc<dyn Actions>>,
 }
-pub(super) type Reader = Arc<dyn Fn() -> Result<Document, Error> + Send + Sync>;
+pub(super) type Reader = Arc<dyn ReadDocument>;
+
+// The reader stays alive across the unlocked build and the mount version
+// check, so an observation can borrow its listeners for the entire read.
+pub(super) trait ReadDocument: Send + Sync {
+    fn read(&self) -> (Result<Document, Error>, crate::state::Observation<'_>);
+}
+
+impl<F: Fn() -> Result<Document, Error> + Send + Sync> ReadDocument for F {
+    fn read(&self) -> (Result<Document, Error>, crate::state::Observation<'_>) {
+        (self(), Default::default())
+    }
+}
+
+struct Tracked<A> {
+    binding: crate::Binding<A>,
+    placement: Option<HudPlacement>,
+    handler: Option<Handler<A>>,
+}
+
+impl<A: PartialEq + Send + Sync + 'static> ReadDocument for Tracked<A> {
+    fn read(&self) -> (Result<Document, Error>, crate::state::Observation<'_>) {
+        let (view, observed) = self.binding.observe(self.placement);
+        let doc = view
+            .map_err(Error::from)
+            .and_then(|v| bind(v, &self.handler));
+        (doc, observed)
+    }
+}
+
 pub(super) struct Feed {
     pub initial: Document,
     pub reader: Option<Reader>,
@@ -65,22 +94,24 @@ pub(super) fn bind<A: PartialEq + Send + Sync + 'static>(
     handler: &Option<Handler<A>>,
 ) -> Result<Document, Error> {
     let BoundView {
+        dependencies: _,
         view,
         values,
         post_effects,
         publication,
     } = bound;
-    if handler.is_none() && !values.is_empty() {
-        return Err(Error::InvalidInput(
-            "interactive content requires on_action",
-        ));
-    }
-    let actions = handler.as_ref().map(|callback| {
-        Arc::new(Bound {
+    let actions = match (values, handler) {
+        (Some(values), Some(callback)) => Some(Arc::new(Bound {
             values,
             callback: Arc::clone(callback),
-        }) as Arc<dyn Actions>
-    });
+        }) as Arc<dyn Actions>),
+        (Some(_), None) => {
+            return Err(Error::InvalidInput(
+                "interactive content requires on_action",
+            ));
+        }
+        (None, _) => None,
+    };
     Ok(Document {
         view,
         actions,
@@ -95,17 +126,27 @@ pub(super) fn feed<A: PartialEq + Send + Sync + 'static>(
     key: Key,
     inbox: &Arc<Inbox>,
 ) -> Result<Feed, Error> {
-    let subscription = content.subscribe(key, inbox);
     match content {
         Content::Static(view) => Ok(Feed {
             initial: bind(BoundView::new(*view, placement)?, &handler)?,
             reader: None,
-            subscription,
+            subscription: None,
         }),
         Content::Bound(binding) => {
-            let reader: Reader = Arc::new(move || bind((binding.read)(placement)?, &handler));
+            let (view, observed) = binding.observe(placement);
+            let initial = bind(view?, &handler)?;
+            let subscription = observed.subscribe(key, inbox);
+            let reader: Reader = if binding.tracks_fields() {
+                Arc::new(Tracked {
+                    binding,
+                    placement,
+                    handler,
+                })
+            } else {
+                Arc::new(move || bind((binding.read)(placement)?, &handler))
+            };
             Ok(Feed {
-                initial: reader()?,
+                initial,
                 reader: Some(reader),
                 subscription,
             })
@@ -234,7 +275,7 @@ impl WorldPlacement {
     ) -> Result<Self, Error> {
         let program = forma_runtime::Program::<(), M, M>::new(
             || (),
-            |_, message| forma_runtime::Command::External(message),
+            |_, message, _| forma_runtime::Command::External(message),
         )
         .world("world", |_| forma_runtime::world::group([]));
         crate::ProgramHost::new(program, action)?.world_with("world", world, Some(Box::new(build)))

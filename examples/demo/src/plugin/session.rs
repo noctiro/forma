@@ -176,7 +176,7 @@ fn step(ctx: &EventContext<'_>, slot: &PlayerSlot, action: Option<Action>) -> Re
         handle = handle.replace(candidate.read(|s| s.build_page(&candidate, slot))?)?;
         views.session = candidate;
     } else {
-        state.set(next);
+        state.replace(next);
     }
     schedule(&handle, &views.session, slot)
 }

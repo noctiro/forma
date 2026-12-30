@@ -59,7 +59,7 @@ mod native {
     fn delayed() -> Result<PreviewSession<Workbench>> {
         let program = Program::new(
             || (),
-            |_, ()| {
+            |_, (), _| {
                 (0..4096).fold(Effects::none(), |effects, _| {
                     effects.then(Command::After(Duration::from_secs(86_400), ()))
                 })
@@ -91,7 +91,7 @@ mod native {
 
     fn measure_connections(criterion: &mut Criterion) -> Result<()> {
         for players in [1, 32, 128, 512] {
-            let program = Program::<_, ()>::with_model(
+            let program = Program::<_, ()>::new(
                 || vec![0u8; 1024 * 1024],
                 |model, (), _| {
                     black_box(model.read());

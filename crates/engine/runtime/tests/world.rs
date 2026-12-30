@@ -191,7 +191,7 @@ fn eight_observers_share_one_timeline_and_three_appearance_batches() {
     struct Message(u128);
     let program = Program::new(
         || (),
-        |_, m: Message| {
+        |_, m: Message, _| {
             let _ = m.0;
         },
     )
@@ -433,27 +433,32 @@ fn identical_panel_viewports_are_scoped_before_composition_and_survive_reorder()
     use std::sync::{Arc, Mutex};
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = Arc::clone(&seen);
-    let app =
-        Program::new(|| false, |reverse, ()| *reverse = true).world("lists", move |reverse| {
-            let names = if *reverse {
-                ["right", "left"]
-            } else {
-                ["left", "right"]
-            };
-            world::group(names.map(|name| {
-                let record = Arc::clone(&record);
-                let list = View::compose(move |ctx| {
-                    record.lock().unwrap().push((
-                        name,
-                        ctx.id.clone(),
-                        ctx.scroll_position().map(|p| p.offset[1]),
-                    ));
-                    Ok(ctx.node().size(120, 80).scrollable(ScrollAxis::Vertical))
-                })
-                .key("rows");
-                world::panel(list).key(name)
-            }))
-        });
+    let app = Program::new(
+        || false,
+        |reverse, (), _| {
+            reverse.set(true);
+        },
+    )
+    .world("lists", move |reverse| {
+        let names = if *reverse {
+            ["right", "left"]
+        } else {
+            ["left", "right"]
+        };
+        world::group(names.map(|name| {
+            let record = Arc::clone(&record);
+            let list = View::compose(move |ctx| {
+                record.lock().unwrap().push((
+                    name,
+                    ctx.id.clone(),
+                    ctx.scroll_position().map(|p| p.offset[1]),
+                ));
+                Ok(ctx.node().size(120, 80).scrollable(ScrollAxis::Vertical))
+            })
+            .key("rows");
+            world::panel(list).key(name)
+        }))
+    });
     let mut store = app.store();
     let viewer = login(1);
     let mut mount = world::WorldMount::default();
@@ -589,7 +594,7 @@ fn hidden_group_survives_unrelated_model_writes() {
 }
 #[test]
 fn reduced_motion_only_finishes_the_observers_visual_sample() {
-    let app = Program::new(|| (), |_, _: ()| {}).world("board", |_| moving_item());
+    let app = Program::new(|| (), |_, _: (), _| {}).world("board", |_| moving_item());
     let store = app.store();
     let mut m = world::WorldMount::default();
     let session = forma_runtime::Session::default();
@@ -616,6 +621,56 @@ fn reduced_motion_only_finishes_the_observers_visual_sample() {
     observers[1].accessibility.reduced_motion = false;
     m.present(&app, "board", &store, &observers, now).unwrap();
     assert_eq!(visual_x(&m, login(2)), visual_x(&m, login(1)));
+}
+
+#[test]
+fn a_visible_theme_refresh_keeps_hidden_animation_dependencies() {
+    #[derive(Default, forma_runtime::Observable)]
+    struct Game {
+        ready: bool,
+    }
+    let (visible, hidden) = (login(1), login(2));
+    let program = Program::new(Game::default, |tx, (), _| {
+        tx.set_ready(true);
+    })
+    .world("game", move |game| {
+        world::for_viewer(move |viewer| {
+            let item = world::item("stone").identity("token");
+            if viewer == hidden && *game.ready() {
+                item.animation(world::scale_by(2.).motion(Motion::ease_out_ms(100)))
+            } else {
+                item
+            }
+        })
+    });
+    let mut store = program.store();
+    let mut mount = world::WorldMount::default();
+    mount.grant(visible);
+    mount.grant(hidden);
+    let session = forma_runtime::Session::default();
+    let mut audience = [world::Observer {
+        viewer: visible,
+        session: &session,
+        locale: None,
+        accessibility: Default::default(),
+    }];
+    let ms = Duration::from_millis;
+    mount
+        .present(&program, "game", &store, &audience, ms(0))
+        .unwrap();
+    audience[0].accessibility.reduced_motion = true;
+    mount
+        .present(&program, "game", &store, &audience, ms(10))
+        .unwrap();
+    let _ = store.update(&program, ()).unwrap();
+    mount
+        .present(&program, "game", &store, &audience, ms(20))
+        .unwrap();
+    assert!(mount.presentation(hidden).is_none());
+    assert_eq!(mount.next_animation_deadline(), Some(ms(120)));
+    let events = mount.take_animation_events(ms(120));
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].scope, forma_runtime::WorldScope::Personal(hidden));
 }
 
 #[test]
@@ -888,7 +943,7 @@ fn audience_validation_does_not_change_at_the_small_batch_boundary() {
 fn rejected_completion_does_not_discard_or_replay_its_sibling() {
     use forma_model::EngineError;
     use forma_runtime::{Effects, MountId};
-    let program: Program<(), ()> = Program::new(|| (), |_, ()| ())
+    let program: Program<(), ()> = Program::new(|| (), |_, (), _| ())
         .world("w", |_| {
             world::group(["a", "b"].map(|name| {
                 world::item(name)
@@ -929,11 +984,17 @@ fn rejected_completion_does_not_discard_or_replay_its_sibling() {
 
 #[test]
 fn dependency_reuses_bindings_until_model_or_appearance_changes() {
-    let app = Program::new(|| 0u32, |s, n: u32| *s = n)
-        .world(world::memoized("w", |n: &u32| n / 10), |n| {
-            world::item("a").on_press(n / 10)
-        });
+    let app = Program::new(
+        || 0u32,
+        |s, n: u32, _| {
+            s.set(n);
+        },
+    )
+    .world(world::memoized("w", |n: &u32| n / 10), |n| {
+        world::item("a").on_press(*n / 10)
+    });
     let mut store = app.store();
+    let initial = store.clone();
     let mut mount = world::WorldMount::default();
     let viewer = login(1);
     mount.grant(viewer);
@@ -952,6 +1013,19 @@ fn dependency_reuses_bindings_until_model_or_appearance_changes() {
                 .unwrap(),
             changed
         );
+        if n == 2 {
+            // The initial value and 2 have the same key. A matching key
+            // cannot move the mount backwards to a discarded snapshot.
+            let ticket = mount.presentation(viewer).unwrap().0;
+            assert!(!mount.matches_store(app.surface("w").unwrap(), &initial));
+            assert!(
+                mount
+                    .present(&app, "w", &initial, &audience, Duration::ZERO)
+                    .is_err()
+            );
+            assert_eq!(mount.presentation(viewer).unwrap().0, ticket);
+            assert!(mount.matches_store(app.surface("w").unwrap(), &store));
+        }
     }
     audience[0].accessibility.reduced_motion = true;
     assert!(
@@ -959,6 +1033,83 @@ fn dependency_reuses_bindings_until_model_or_appearance_changes() {
             .present(&app, "w", &store, &audience, Duration::ZERO)
             .unwrap()
     );
+}
+
+#[test]
+fn equal_world_keys_skip_theme_selection_but_preserve_theme_dependencies() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    #[derive(Default, forma_runtime::Observable)]
+    struct Game {
+        score: u32,
+        clock: u32,
+        dark: bool,
+    }
+    enum Action {
+        Tick,
+        Theme,
+        Point,
+    }
+    let keys = Arc::new(AtomicUsize::default());
+    let themes = Arc::new(AtomicUsize::default());
+    let (key_calls, theme_calls) = (Arc::clone(&keys), Arc::clone(&themes));
+    let app = Program::new(Game::default, |tx, action, _| {
+        match action {
+            Action::Tick => tx.set_clock(tx.clock() + 1),
+            Action::Theme => tx.set_dark(!*tx.dark()),
+            Action::Point => tx.set_score(tx.score() + 1),
+        };
+    })
+    .theme_preset("dark", Theme::dark())
+    .theme_for_viewer(move |s, _| {
+        theme_calls.fetch_add(1, Ordering::Relaxed);
+        if *s.dark() {
+            forma_model::ThemePreferences::preset("dark")
+        } else {
+            Default::default()
+        }
+    })
+    .world(
+        world::memoized("match", move |game: &Game| {
+            key_calls.fetch_add(1, Ordering::Relaxed);
+            game.score
+        }),
+        |s| world::item("stone").position([f64::from(*s.score()), 0., 0.]),
+    );
+    let mut store = app.store();
+    let mut mount = world::WorldMount::default();
+    let session = forma_runtime::Session::default();
+    let observers = [login(1), login(2)].map(|viewer| {
+        mount.grant(viewer);
+        world::Observer {
+            viewer,
+            session: &session,
+            locale: None,
+            accessibility: Default::default(),
+        }
+    });
+    for (action, changed, expected_keys, expected_themes) in [
+        (None, true, 1, 2),
+        (None, false, 1, 2),
+        (Some(Action::Tick), false, 2, 2),
+        (Some(Action::Theme), true, 3, 4),
+        (Some(Action::Tick), false, 4, 4),
+        (Some(Action::Point), true, 5, 6),
+    ] {
+        if let Some(action) = action {
+            let _ = store.update(&app, action).unwrap();
+        }
+        assert_eq!(
+            mount
+                .present(&app, "match", &store, &observers, Duration::ZERO)
+                .unwrap(),
+            changed
+        );
+        assert_eq!(keys.load(Ordering::Relaxed), expected_keys);
+        assert_eq!(themes.load(Ordering::Relaxed), expected_themes);
+    }
 }
 
 #[test]
@@ -1461,7 +1612,7 @@ fn panel_request_only_invalidates_memos_that_read_that_namespace() {
     };
     let counts = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
     let builders = Arc::clone(&counts);
-    let app = Program::new(|| (), |_, (): ()| {}).world("w", move |_| {
+    let app = Program::new(|| (), |_, (): (), _| {}).world("w", move |_| {
         world::group([0, 1].map(|i| {
             let calls = Arc::clone(&builders);
             world::memo((), move || {
@@ -1694,4 +1845,254 @@ fn broad_refit_deduplicates_handles_and_preserves_the_previous_snapshot() {
     before.ray(ray, |_, _, _| candidates += 1);
     assert!((1..=8).contains(&candidates));
     index.ray(ray, |_, _, _| panic!("stale bounds after refit"));
+}
+
+#[test]
+fn observed_world_skips_unrelated_commits_and_rebuilds_after_a_gap() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    #[derive(Default, forma_runtime::Observable)]
+    struct Game {
+        points: u32,
+        clock: u32,
+    }
+    let count = Arc::new(AtomicUsize::default());
+    let builds = Arc::clone(&count);
+    let program = Program::new(Game::default, |tx, score: bool, _| {
+        if score {
+            tx.set_points(*tx.points() + 1);
+        } else {
+            tx.set_clock(*tx.clock() + 1);
+        }
+    })
+    .world("game", move |state| {
+        builds.fetch_add(1, Ordering::Relaxed);
+        world::item("a").on_press(*state.points() > 0)
+    });
+    let mut store = program.store();
+    let mut mount = world::WorldMount::default();
+    let viewer = login(1);
+    mount.grant(viewer);
+    let session = forma_runtime::Session::default();
+    let audience = [world::Observer {
+        viewer,
+        session: &session,
+        locale: None,
+        accessibility: Default::default(),
+    }];
+    for (steps, expected) in [
+        (&[][..], 1),
+        (&[false], 1),
+        (&[true], 2),
+        (&[true, false], 3),
+    ] {
+        for &msg in steps {
+            let _ = store.update(&program, msg).unwrap();
+        }
+        mount
+            .present(&program, "game", &store, &audience, Duration::ZERO)
+            .unwrap();
+        assert_eq!(count.load(Ordering::Relaxed), expected);
+        assert!(mount.matches_store(program.surface("game").unwrap(), &store));
+    }
+}
+
+#[test]
+fn direct_world_bindings_cannot_claim_a_program_revision() {
+    let viewer = login(1);
+    let session = forma_runtime::Session::default();
+    let observer = || world::Observer {
+        viewer,
+        session: &session,
+        locale: None,
+        accessibility: Default::default(),
+    };
+    let program: Program<u32, u32> = Program::new(
+        || 1,
+        |tx, n, _| {
+            tx.set(n);
+        },
+    )
+    .world("board", |s| world::item("stone").on_press(*s));
+    let store = program.store();
+    let surface = program.surface("board").unwrap();
+    let mut mount = world::WorldMount::default();
+    mount.grant(viewer);
+    let now = Duration::ZERO;
+    let present = |mount: &mut world::WorldMount<_>| {
+        mount
+            .present(&program, "board", &store, &[observer()], now)
+            .unwrap()
+    };
+    let ray = world::Ray::new([0., 0., 4.], [0., 0., -1.]).unwrap();
+    assert!(present(&mut mount));
+    for per_viewer in [true, false] {
+        let original = mount.presentation(viewer).unwrap().0;
+        let theme = program.appearance();
+        let direct = || Ok(world::item("stone").on_press(2));
+        let changed = if per_viewer {
+            mount.present_views(store.revision(), &[(observer(), theme)], now, |_| direct())
+        } else {
+            mount.update(store.revision(), &[viewer], theme, now, direct)
+        };
+        assert!(changed.unwrap());
+        assert!(!mount.matches_store(surface, &store));
+        let ticket = mount.presentation(viewer).unwrap().0;
+        assert_eq!(mount.activate(viewer, original, ray), None);
+        assert_eq!(
+            mount.activate(viewer, ticket, ray),
+            Some(world::Activation::Press(2))
+        );
+        assert!(present(&mut mount));
+        assert!(mount.matches_store(surface, &store));
+        let current = mount.presentation(viewer).unwrap().0;
+        assert_eq!(mount.activate(viewer, ticket, ray), None);
+        assert_eq!(
+            mount.activate(viewer, current, ray),
+            Some(world::Activation::Press(1))
+        );
+        assert!(!present(&mut mount));
+    }
+}
+
+#[test]
+fn duplicate_detection_survives_every_order_and_an_interrupted_scan() {
+    let program: Program<(), ()> =
+        Program::new(|| (), |_, _, _| ()).world("display", |_| world::item("stone"));
+    let store = program.store();
+    let mut mount = world::WorldMount::default();
+    let session = forma_runtime::Session::default();
+    let observer = |viewer| world::Observer {
+        viewer,
+        session: &session,
+        locale: None,
+        accessibility: Default::default(),
+    };
+    let viewers = [login(1), login(2), login(3), login(4)];
+    for v in viewers {
+        mount.grant(v);
+    }
+    let show = |mount: &mut world::WorldMount<()>, audience: [Viewer; 4]| {
+        mount.present(
+            &program,
+            "display",
+            &store,
+            &audience.map(observer),
+            Duration::ZERO,
+        )
+    };
+    assert!(show(&mut mount, viewers).unwrap());
+    for mut code in 0..256 {
+        let order = std::array::from_fn(|_| {
+            let viewer = viewers[code % 4];
+            code /= 4;
+            viewer
+        });
+        let unique = viewers.iter().all(|v| order.contains(v));
+        let result = show(&mut mount, order);
+        if unique {
+            assert!(!result.unwrap());
+        } else {
+            assert!(result.is_err());
+        }
+    }
+    assert!(!show(&mut mount, viewers).unwrap());
+    mount.invalidate_input(viewers[0]);
+    assert!(show(&mut mount, viewers).unwrap());
+    mount.revoke(viewers[0]);
+    assert!(show(&mut mount, viewers).is_err());
+}
+
+#[test]
+fn reordered_world_observers_keep_their_tickets_across_unrelated_changes() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    #[derive(Default, forma_runtime::Observable)]
+    struct Game {
+        clock: u32,
+        score: u32,
+        alternate: bool,
+    }
+    enum Message {
+        Tick,
+        Switch,
+        Point,
+    }
+    let choices = Arc::new(AtomicUsize::default());
+    let themes = Arc::clone(&choices);
+    let program = Program::new(Game::default, |tx, message, _| {
+        match message {
+            Message::Tick => tx.set_clock(tx.clock() + 1),
+            Message::Switch => tx.set_alternate(!*tx.alternate()),
+            Message::Point => tx.set_score(tx.score() + 1),
+        };
+    })
+    .theme_for_viewer(move |state, viewer| {
+        themes.fetch_add(1, Ordering::Relaxed);
+        if viewer == login(1) && *state.alternate() {
+            forma_model::ThemePreferences::preset("alt")
+        } else {
+            Default::default()
+        }
+    })
+    .theme_preset("alt", Theme::dark())
+    .world("game", |state| {
+        let score = *state.score();
+        world::item("stone").position([f64::from(score), 0., 0.])
+    });
+    let surface = program.surface("game").unwrap();
+    let mut store = program.store();
+    let mut mount = world::WorldMount::default();
+    let session = forma_runtime::Session::default();
+    let mut audience: Vec<_> = (1..=32)
+        .map(|id| {
+            let viewer = login(id);
+            mount.grant(viewer);
+            world::Observer {
+                viewer,
+                session: &session,
+                locale: None,
+                accessibility: Default::default(),
+            }
+        })
+        .collect();
+    let show = |mount: &mut world::WorldMount<_>, store: &_, audience: &[_]| {
+        mount.present(&program, "game", store, audience, Duration::ZERO)
+    };
+    assert!(show(&mut mount, &store, &audience).unwrap());
+    let tickets = |mount: &world::WorldMount<_>| {
+        (1..=32)
+            .map(|id| mount.presentation(login(id)).unwrap().0)
+            .collect::<Vec<_>>()
+    };
+    let first = tickets(&mount);
+    assert!(!show(&mut mount, &store, &audience).unwrap());
+    assert_eq!(choices.load(Ordering::Relaxed), 32);
+    audience.rotate_left(13);
+    let _ = store.update(&program, Message::Tick).unwrap();
+    assert!(mount.matches_store(surface, &store));
+    assert!(!show(&mut mount, &store, &audience).unwrap());
+    assert_eq!(choices.load(Ordering::Relaxed), 32);
+    assert_eq!(tickets(&mount), first);
+
+    let saved = audience[0].viewer;
+    audience[0].viewer = audience[1].viewer;
+    assert!(show(&mut mount, &store, &audience).is_err());
+    audience[0].viewer = saved;
+    assert_eq!(tickets(&mount), first);
+
+    let _ = store.update(&program, Message::Switch).unwrap();
+    assert!(!mount.matches_store(surface, &store));
+    assert!(show(&mut mount, &store, &audience).unwrap());
+    let second = tickets(&mount);
+    assert_ne!(second[0], first[0]);
+    assert_eq!(second[1..], first[1..]);
+    let _ = store.update(&program, Message::Point).unwrap();
+    assert!(!mount.matches_store(surface, &store));
+    assert!(show(&mut mount, &store, &audience).unwrap());
+    assert!(tickets(&mount).iter().zip(second).all(|(a, b)| *a != b));
 }

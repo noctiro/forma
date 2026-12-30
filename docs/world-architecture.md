@@ -100,7 +100,7 @@ Eight people can share one moving object, read three localized descriptions and 
 | No visible observers | Process logical deadlines and declaration changes | Authorized scopes |
 | No changes or deadlines | Sleep until an input or wakeup | Last publication |
 
-Store revisions establish freshness. Explicit dependencies allow reuse across revisions. They must cover both display and actions. Hashes can narrow a search, but reuse requires equality of the effective inputs. Keep caches bounded and release references when their owner retires. Never cache a closure borrowing a model snapshot beyond resolution.
+Store revisions establish freshness. The runtime records fields read while resolving a declaration, including its deferred branches. On the next revision it checks those reads against the changed fields. An explicit dependency key can allow reuse across a longer gap and must cover both display and actions. A presentation built directly by a host has its own revision and cannot establish the freshness of a program binding. Keep caches bounded and release references when their owner retires. Never cache a closure borrowing a model snapshot beyond resolution.
 
 Store frequent values in traversal order and keep optional tracks sparse. Stable slots carry generations independently of traversal order. The hierarchy already fixes the order of measurement, propagation and picking. A general ECS would still need to model those dependencies and the independent sharing criteria above. An application can use its own ECS behind the Store boundary.
 

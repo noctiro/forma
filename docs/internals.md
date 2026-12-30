@@ -16,7 +16,7 @@ This reference follows the work the host and engine do after you declare a progr
 The [Quickstart switch](../examples/quickstart/src/audio.rs) isolates the same steps as the [score editor](architecture.md#follow-one-click-through-a-frame) on a single surface. Initialization happens when the host creates the store. A later update reuses that store.
 
 1. **Initialize.** The host calls `program.store()`. The Audio model starts at `false`.
-2. **Declare.** The host calls `view` with a reference to the model. The switch reads `false` and the reset button is disabled.
+2. **Declare.** The host calls `view` with a borrowed `Read` handle. The switch reads `false` and the reset button is disabled.
 3. **Resolve.** The host consumes the view with a theme, viewport state and [surface capabilities](../crates/forma/guide/surfaces.md). `Surface::compose` creates an owned `Node<Binding<M>>`. `Surface::resolve` also separates the layout tree from the corresponding action table.
 4. **Present.** [Layout and rendering](rendering.md) produce geometry, input targets and the drawing for this surface. The host publishes them together.
 5. **Dispatch.** Activating the switch emits `Msg::SetMuted(true)`. The update function changes the model. The next view enables **Reset**.
@@ -26,7 +26,7 @@ Other events can change only the local session. An update can also return comman
 | Type | Owner and lifetime |
 | --- | --- |
 | `Program<S, M, E>` | Immutable declarations, theme, initial model factory and update function. Hosts can share the declaration. |
-| `Store<S>` | One model and revision. `program.store()` creates a fresh instance. A model write increments the revision once per update. |
+| `Store<S>` | One model, revision and the last committed changes. `program.store()` creates a fresh instance. An accepted change increments the revision once per update. |
 | `Session` | Local state for a mounted surface, including virtual viewport positions and the open popup owner. Independent of the model. |
 | `View<'a, M>` | A single-use declaration. It can borrow from the current model and resolves into an owned `Resolved<Binding<M>>`. |
 | `Binding<M>` | Converts an `Input` into a message, a local viewport or popup change, or an ignored event. A menu choice can close the popup and emit a message together. It can outlive the view function. `Binding::fixed()` borrows a stored message without calling an event handler. |
@@ -155,7 +155,7 @@ Use `Workbench::program(title, program())?` in a preview and `ui.program(program
 
 Both program hosts use `Store::stage` to validate the command batch before publishing a model update. One wheel event can produce several actions. Validate their staged changes before delivering commands, and stop at navigation. A failed external handler stops the remaining commands. The accepted model and earlier effects remain, including scheduled callbacks. A later drawing failure leaves the accepted model in place. On the same connection the old pixels can remain visible, with input disabled until a successful publication. Changing connections clears the previous presentation. Retrying the drawing does not repeat reducer calls or external effects. Both program adapters use cloneable, thread-safe models. Callbacks and delayed messages support `Send` messages without requiring `Clone`. Fixed values on reusable controls still require `Clone`.
 
-Use `Program::with_model` or `Program::with_context` when the reducer needs the initiating viewer or the source of a message. A mounted update carries the player, connection, surface, mount and session identifiers. A direct store update has no viewer. Use a player ID for persistent model data, a connection ID for login state and a session ID for state tied to a specific presentation. Back navigation restores the original session.
+The third argument of a `Program::new` reducer identifies the viewer and message source. A mounted update carries the player, connection, surface, mount and session identifiers. A direct store update has no viewer. Use a player ID for persistent model data, a connection ID for login state and a session ID for state tied to a specific presentation. Back navigation restores the original session.
 
 Use `world::for_viewer` for individual content and `world::variant` for team content. Even the shared branches resolve their panels with each observer’s language, theme and viewport.
 
@@ -163,7 +163,39 @@ Application code normally imports `forma::prelude::*`. The lower-level `forma::d
 
 ## Memory and updates
 
-With `Program::with_model`, a staged reducer reads the current store directly. Its first `write()` clones the model. Read-only actions can navigate, move focus or schedule messages while preserving the store and its revision. `Program::new` and `Program::with_context` request mutable access on every message. Keep large read-only collections in `Arc<[T]>`. For editable collections, use `Arc<Vec<T>>` and call `Arc::make_mut` when the data changes.
+The `Transaction` passed to `Program::new` borrows the current store. Read-only actions can navigate, move focus or schedule messages while preserving the snapshot and revision.
+
+Use `set(next)` for a cheap comparable replacement, `replace(next)` to move in a value without comparing it, and field setters for structured models. `#[derive(Observable)]` generates typed descriptors and borrowing accessors. A staged transaction clones the original model on the first effective in-place change. If a model owns a large `Vec`, even changing a separate counter will clone the vector. Keep large read-only collections in `Arc<[T]>`. For editable collections, use `Arc<Vec<T>>` and call `Arc::make_mut` when the data changes.
+
+`SurfaceId` stores short route names inline and shares longer names. Cloning the mounted update context can reuse the route without allocating. Commands, model data and host snapshot publication can have their own allocation costs.
+
+### Field subscriptions
+
+The [runtime tracker](../crates/engine/runtime/src/observe.rs) lives for one synchronous composition, including deferred children. A getter marks its field in a bit set. The first 64 fields fit inline. A read beyond that range allocates additional words, shared on clone. Direct field access through dereferencing `Read` or calling `model()` observes the whole model. A declaration with no model reads has no model subscription to wake.
+
+The [Pumpkin adapter](../crates/pumpkin/src/state.rs) groups mounts by inbox and identical sets of fields. Each group stores one field mask shared by all its subscriptions. A commit checks each group once and wakes only groups whose fields intersect the changes. A memoized declaration carries its own dependencies. The host merges each viewer’s theme and post-effect reads after the cache lookup, so another viewer cannot inherit them. A wheel gesture combines all reducer changes before notifying listeners.
+
+The mount checks its version before installing a read. An expired read leaves the newer subscription intact. When a declaration fails, its new branch may depend on a field the previous view never read. The mount temporarily observes every commit so a change to that field can repair the view. The next successful read restores field filtering. If a commit races a branch change, the host joins the new group and schedules another read. Switching groups takes the same inbox lock that protects tick dispatch.
+
+A declaration that stops reading the model leaves the group until a local change makes it read the model again. A plain `State<T>` binding observes all publications. After the first read checks for concurrent writes, its reader can drop the listener registry and keep only the view callback. Dropping the mount removes its subscription even if a reader is still running.
+
+A [world mount](../crates/engine/runtime/src/world/mount.rs) records separate dependencies for the declaration and the audience’s theme choices. An idle tick or an unrelated adjacent commit can keep the current input tickets without calling the theme selector again. If a theme input changes, the mount checks the resulting preferences and refreshes the viewers whose appearance changed. A partial refresh keeps the reads of hidden branches that still own animation timers. Reordering the same logins preserves their tickets. Duplicate or unauthorized logins still fail validation.
+
+An explicit `world::memoized` key must cover every model input to the declaration. An equal key can reuse the content, but the mount still checks the store revision, audience and theme dependencies. It rejects older snapshots and forgets program dependencies when a host supplies a direct declaration.
+
+While a login awaits its resource pack, the [geometry cache](../crates/pumpkin/src/program/bounds.rs) tracks the fields used by that login’s theme and bounds query. Movement still tests the player’s current position against the cached geometry.
+
+[Preview](../crates/preview/src/workbench/runtime.rs) can reuse an idle program screen or HUD when its locale and environment match and there is no personal builder, viewer theme, post effect or local session input. Active motion and retained animation samples prevent reuse. The check belongs to each entry, so a hand-written screen sharing the workbench still rebuilds after a program update. Custom hosts can call `store.unchanged_since(revision, &fields)` on the same store history. A gap of two or more revisions triggers a fresh read because a store only retains its latest change set.
+
+### Measure updates
+
+| Command | Work measured |
+| --- | --- |
+| `cargo bench -p forma-runtime --bench transactions` | Staging and field reads on a model with 1 MiB of immutable shared data |
+| `cargo test --release -p forma-pumpkin --lib state::benchmarks -- --ignored --nocapture --test-threads=1` | Publication and queue dispatch for 1 to 1,000 mounts, including two groups of 500 |
+| `cargo test --release -p forma-pumpkin --lib measure_shared_hud_refresh -- --ignored --nocapture --test-threads=1` | A validated update, dispatch, declaration reads, shared frame selection and preparation for 500 score HUDs and 500 clocks |
+
+The HUD measurement checks how many mounts run after each change. It warms up for 25 updates, then reports the median and 95th percentile over 250 samples for each case. The timer stops before Minecraft publication and network delivery. Compare builds with the same profile and an idle machine.
 
 ### Copy-on-write storage
 
@@ -196,7 +228,7 @@ The directory uses fingerprints to locate candidates and full equality to confir
 
 ### Scheduling and cancellation
 
-1. A model write marks each [subscribed inbox](../crates/pumpkin/src/schedule/subscribers.rs) dirty once. The [scheduler](../crates/pumpkin/src/schedule/mod.rs) processes events before due tasks, coalesces render requests and calls handlers outside the inbox lock.
+1. A commit marks each [matching subscriber group](../crates/pumpkin/src/schedule/subscribers.rs) dirty once per tick. The [scheduler](../crates/pumpkin/src/schedule/mod.rs) processes events before due tasks and calls handlers outside the inbox lock. Each mount belongs to one model group at a time. Moving between groups is atomic with respect to draining a tick. A pending frame job can overlap a model group, so the scheduler deduplicates keys when jobs join the batch.
 2. First presentation and local patches run synchronously. A shared full render that previously took at least 1 ms can use one [worker](../crates/pumpkin/src/api/prepare/worker.rs) per client with eight queue slots.
 3. A [mount](../crates/pumpkin/src/api/mount/render.rs) can join pending work while showing its previous frame. View construction and layout run outside the mount lock. On completion the host reads the latest state and checks the revision again.
 4. Hiding, closing, patching or replacing a surface invalidates pending results. Two successive replacements force synchronous progress. Shutdown joins the worker before the plugin unloads.
@@ -224,6 +256,8 @@ For explicit compilation, use [`forma_tools::Catalog`](../crates/engine/render/s
 [Static layers](../crates/forma/guide/resources.md#precompute-a-decorative-layer) store local display lists in the v1 index. Asset preparation validates their names, dimensions and passive content. Each placement supplies its own clip and origin, so glyph collection still sees actual HUD, dialog and world positions. All packs include an index digest in the ZIP to keep the host and its participants in sync.
 
 ### Prepare and publish a bundle
+
+Plugins identify a resource pack by its exact ZIP bytes. Forma sorts object keys in generated fonts, metadata and post effects so a dependency enabling `serde_json/preserve_order` cannot change the hash. Array order still determines font priority and effect execution order. Resources supplied through `PackAssets::insert` keep their original bytes.
 
 `Atlas::prepare_pack()` borrows the atlas and encodes its index once. The [packager](../crates/tools/src/package.rs) validates those bytes, updates its cache under Cargo’s target directory only when they change and embeds them in the native runtime. The CLI exports an external copy and the ZIP checksum on request with `--with-index`. Staging consumes the prepared pack. Publishing commits the libraries and pack files together. A failed build leaves the previous release available.
 
@@ -257,6 +291,8 @@ Bundle::new(Plugin::new("arena/Cargo.toml", "arena"))
     })?;
 ```
 
-In a standalone bundle, the plugin embeds the v1 index and ZIP hash. A shared bundle embeds the index in the host and the hash in each participant. Participants check the pack hash and delivery configuration against the `forma:runtime/v1` Pumpkin service. Each plugin retains its callbacks and state. The runtime routes input to the plugin that owns the surface.
+In a standalone bundle, the plugin embeds the v1 index and ZIP hash. A shared bundle embeds the index in the host and the hash in each participant. The [packaging check](../crates/engine/assets/src/verify.rs) matches the ZIP hash, library role, index schema and native runtime identifier. The runtime identifier also forms part of the payload name for the `forma:runtime/v1` Pumpkin service. Change it when the shared Rust types change. A different runtime can use an identical client archive.
+
+At load time, participants check the pack hash and delivery configuration against the service. Each plugin retains its callbacks and state. The runtime routes input to the plugin that owns the surface.
 
 [Build and install the plugin libraries and resource pack](plugin.md#build-and-install-a-bundle).

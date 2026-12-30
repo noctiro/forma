@@ -19,10 +19,10 @@ use std::time::Duration;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Msg { Start, Ready, Exit }
 
-fn update(ready: &mut bool, msg: Msg) -> Effects<Msg> {
+fn update(ready: &mut Transaction<'_, bool>, msg: Msg, _: UpdateContext) -> Effects<Msg> {
     match msg {
         Msg::Start => Command::After(Duration::from_secs(1), Msg::Ready).into(),
-        Msg::Ready => { *ready = true; Effects::none() }
+        Msg::Ready => { ready.set(true); Effects::none() }
         Msg::Exit => Effects::none(),
     }
 }
@@ -111,7 +111,7 @@ use forma::prelude::*;
 #[derive(Clone)]
 enum Msg { Edit, Submitted(Option<FormValues>) }
 
-fn update(name: &mut String, message: Msg) -> Effects<Msg> {
+fn update(name: &mut Transaction<'_, String>, message: Msg, _: UpdateContext) -> Effects<Msg> {
     match message {
         Msg::Edit => Command::OpenPage("edit".into()).into(),
         Msg::Submitted(values) => {
@@ -119,7 +119,7 @@ fn update(name: &mut String, message: Msg) -> Effects<Msg> {
                 && let Ok(value) = values.text("name")
                 && !value.trim().is_empty()
             {
-                *name = value.trim().to_owned();
+                name.set(value.trim().to_owned());
             }
             Command::Back.into()
         }
@@ -128,7 +128,7 @@ fn update(name: &mut String, message: Msg) -> Effects<Msg> {
 
 let app = Program::new(|| String::from("North"), update)
     .screen("team", |name| column([
-        text(name.as_str()).font(Font::Native),
+        text(name.model().as_str()).font(Font::Native),
         button("Rename").on_press(Msg::Edit),
     ]))
     .native_form("edit", |name| NativeForm::new("Team")

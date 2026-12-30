@@ -76,7 +76,8 @@ impl Views<String, Msg> for Pages {
     fn register<D: Design>(&self, app: Program<String, Msg>, ui: Ui<D>) -> Program<String, Msg> {
         app.screen("settings", move |name| {
             column([
-                ui.switch(name.as_str(), false, Msg::Music).key("music"),
+                ui.switch(name.model().as_str(), false, Msg::Music)
+                    .key("music"),
                 ui.picker(
                     [
                         (String::from("a/1"), "First"),
@@ -92,14 +93,14 @@ impl Views<String, Msg> for Pages {
             .key("page")
         })
         .world("board", move |s| {
-            world::panel(ui.switch(s.as_str(), false, Msg::Music))
+            world::panel(ui.switch(s.model().as_str(), false, Msg::Music))
         })
     }
 }
 
 fn program() -> Result<Program<String, Msg>, EngineError> {
     let glass = liquid_glass::system()?;
-    Program::new(String::new, |_, _| ())
+    Program::new(String::new, |_, _, _| ())
         .views(Pages, design::standard(Theme::dark()))
         .preset("glass", glass.clone())
         .preset("studio", glass.derive::<Studio>())
@@ -255,13 +256,18 @@ fn palettes_share_builders_and_alternate_routes_cannot_reconfigure_the_program()
         }
     }
     let count = Cell::new(0);
-    let app = Program::new(|| false, |music, value| *music = value)
-        .screen("shared", |_| text("Always present"))
-        .views(Count(&count), design::standard(Theme::dark()))
-        .preset("light", material::light())
-        .preset("dark", material::dark())
-        .build()
-        .unwrap();
+    let app = Program::new(
+        || false,
+        |music, value, _| {
+            music.set(value);
+        },
+    )
+    .screen("shared", |_| text("Always present"))
+    .views(Count(&count), design::standard(Theme::dark()))
+    .preset("light", material::light())
+    .preset("dark", material::dark())
+    .build()
+    .unwrap();
     assert_eq!(count.get(), 2);
     assert_eq!(app.samples(), &[true]);
     assert_eq!(app.surfaces().len(), 2);
@@ -282,7 +288,7 @@ fn mismatched_routes_fail_at_installation() {
             app.screen(std::any::type_name::<D>(), |_| text("A different route"))
         }
     }
-    let app = Program::new(|| (), |_, _| ())
+    let app = Program::new(|| (), |_, _, _| ())
         .views(Broken, design::standard(Theme::dark()))
         .preset("material", material::light())
         .build();

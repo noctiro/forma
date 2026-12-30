@@ -9,7 +9,7 @@ Use `list` when you can build all the rows at once. Choose `virtual_list` for a 
 ```rust
 use forma::prelude::*;
 
-fn roster(_: &()) -> View<'_, ()> {
+fn roster(_: Read<'_, ()>) -> View<'_, ()> {
     list((1..=40).map(|n| text(format!("Player {n}")).height(20)))
         .key("roster")
         .size(160, 80)
@@ -17,7 +17,7 @@ fn roster(_: &()) -> View<'_, ()> {
 }
 
 let panel = world::PanelOptions::new().resolution([180, 100]);
-let program = Program::new(|| (), |_, ()| {})
+let program = Program::new(|| (), |_, (), _| {})
     .screen("roster", roster)
     .world("board", move |model| world::panel_with(roster(model), panel));
 program.validate()?;
@@ -106,13 +106,13 @@ let rows = VirtualList::new((1_u32..=100).map(|id| (id, 24)))?;
 let id = NodeId::new("roster").child("rows");
 let target = ScrollTarget::row(80, ScrollAlign::Center);
 let sample = rows.clone();
-let app: Program<_, ()> = Program::new(move || rows.clone(), |_, ()| {
+let app: Program<_, ()> = Program::new(move || rows.clone(), |_, (), _| {
     Command::scroll_to(&NodeId::new("roster").child("rows"),
                        ScrollTarget::row(80, ScrollAlign::Center))
 })
 .screen("team", |rows| column([
     button("Find captain").on_press(()),
-    virtual_list(rows, |&n| {
+    virtual_list(rows.model(), |&n| {
         if n == 80 { text("Captain") } else { text("Player") }
     }).key("rows").size(180, 96),
 ]).key("roster"))
@@ -132,16 +132,16 @@ use forma::prelude::*;
 #[derive(Clone)]
 enum Msg { Scroll(ScrollRequest) }
 
-fn view(position: &ScrollPosition) -> View<'_, Msg> {
+fn view(position: Read<'_, ScrollPosition>) -> View<'_, Msg> {
     list((0..40).map(|n| text(n.to_string()).height(20)))
         .key("scores")
         .size(120, 80)
         .scrollable(ScrollAxis::Vertical)
-        .controlled_scroll(position.clone(), Msg::Scroll)
+        .controlled_scroll(position.model().clone(), Msg::Scroll)
 }
 
-let program = Program::new(ScrollPosition::default, |position, Msg::Scroll(request)| {
-    *position = request.proposed;
+let program = Program::new(ScrollPosition::default, |position, Msg::Scroll(request), _| {
+    position.set(request.proposed);
 }).screen("scores", view);
 program.validate()?;
 # Ok::<(), EngineError>(())

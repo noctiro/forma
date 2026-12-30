@@ -15,7 +15,7 @@ Choose who owns the data when you create a `ProgramHost`. Choose who can see and
 
 ## Reuse work across players
 
-For shared state, create one host when the plugin loads and keep it in plugin state. The [matchday demo](../examples/demo/src/matchday/mod.rs) registers three surfaces. These calls illustrate how its handlers use the same host.
+For shared state, create one host when the plugin loads and keep it in plugin state. The [matchday demo](../examples/demo/src/matchday/mod.rs) registers a screen, a HUD and two world surfaces. These calls mount the screen, the HUD and one board on the same host.
 
 ```rust
 let host = ui.program(matchday::program())?;
@@ -26,7 +26,7 @@ let board = ui.place_world(host.world("board", &player.world())?.position(center
 
 The page belongs to a player. The board belongs to a world. Its placement defines the origin of the hierarchy. A single untranslated panel is centered there. Configure rotation, audience and operator access before placement. See [world placement](../examples/demo/src/plugin/surfaces.rs) and [world interaction rules](rendering.md#world-panels).
 
-The match uses `Program::with_model` so opening or closing the editor leaves other players’ HUDs idle. A score change calls `write()` and the host schedules subscribed views after validating the commands. Use `read()` when a decision depends on the score. Repeated writes within one update share a single working copy.
+Opening or closing the editor returns a navigation command without writing the score. Other players’ HUDs stay idle. Two players can both see 1–0 and press the same minus button. The [score reducer](../examples/demo/src/matchday/mod.rs) computes the next score from `read()` and calls `set(next)`. The first message takes the score to 0–0. The second leaves the revision unchanged. Both messages still go through permission and command checks.
 
 Use `ui.program_with(program, handler)?` for server-specific effects. The handler receives an `EventContext` and the typed effect. Use `Workbench::program_with` to simulate the same operation in a preview.
 
@@ -53,7 +53,9 @@ On each connection, use `ui.show_hud(player, app.hud("hud")?)?`. Equivalent moun
 
 Use `SurfaceSpec::memoized` only when the view and its bindings depend entirely on the immutable model, theme and session. Keep time, randomness, player identity, permissions and side effects in the model update or event handler. The host can skip a view call on a cache hit. Custom layout callbacks run separately. Forms keep their own submission state.
 
-Each mount keeps its own session. Changing the shared model updates its subscribers. A local scroll updates only the affected page. Opening a new page creates a fresh session and saves the previous one in navigation history. See [frame preparation and ownership](internals.md#sharing-a-prepared-frame) for the worker and lifetime rules.
+[Observable field getters](../crates/forma/guide/model.md#choose-the-update-granularity) let even a plain program surface skip changes to unrelated fields. When a view switches branches, Pumpkin follows the fields read by the new branch. If building that declaration fails, the next model change retries it. A successful read restores field filtering.
+
+Each mount keeps its own session. A local scroll updates only the affected page. Opening a new page creates a fresh session and saves the previous one in navigation history. See [frame preparation and ownership](internals.md#sharing-a-prepared-frame) for the worker and lifetime rules.
 
 ## Player appearance
 
@@ -94,7 +96,20 @@ World panels always use each observer’s negotiated language and theme. Forms r
 
 For a custom host or live native dialog, the Pumpkin adapter also accepts resolved `Node<A>` declarations through `Page::screen`, `Page::native_dialog` and `Hud::new`. Use `WorldPlacement::view` for a static spatial declaration. Import screen and handle types from `forma_pumpkin::prelude` and resolved drawing types from `forma::drawing`.
 
-Use `State::bind` to derive a node from a snapshot or `State::try_bind` for fallible drawing. `State::set` publishes a snapshot and coalesces pending renders. `State::read` releases the lock before calling the reader.
+Use `State::bind` to derive a node from a snapshot or `State::try_bind` for fallible drawing. `State::set` publishes only when the value changes. Repeated publications before the next tick share one pending render. `State::read` releases the lock before calling the reader.
+
+For a HUD that shows whole seconds, keep the precise clock in the game and publish only the number the HUD displays. Create the state once and reuse it across samples.
+
+```rust
+let seconds = ui.state(0_u64);
+let clock = Hud::new(seconds.bind(|n| Node::text("elapsed", n.to_string())));
+let handle = ui.show_hud(player, clock)?;
+
+// In the timer callback, elapsed is a Duration.
+seconds.set(elapsed.as_secs());
+```
+
+`set` compares the old and new values with `PartialEq` before scheduling any bindings. Include every value the view or its actions depend on. If a binding also reads external data, use `replace` to refresh it even when the stored value is equal.
 
 Configure presentation before attaching `.on_action(...)` to a screen. Use `Page::native_form_actions(form, submit, cancel)?` for a shared action enum or `Page::native_form(form)?` for separate callbacks. The [demo session](../examples/demo/src/plugin/session.rs) exercises this API.
 

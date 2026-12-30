@@ -125,7 +125,7 @@ impl Views<bool, bool> for Settings {
 }
 
 let brand = material::light().theme_with(|theme| theme.with_color(Color::Accent, 0x3341ab));
-let app = Program::new(|| false, |on, value| *on = value)
+let app = Program::new(|| false, |on, value, _| { on.set(value); })
     .views(Settings, brand)
     .preset("night", material::dark())
     .preset("glass", liquid_glass::system()?)
@@ -212,7 +212,7 @@ Store preferences in the model, register presets with `theme_preset` and select 
 use forma::prelude::*;
 use std::collections::BTreeSet;
 
-let program = Program::<BTreeSet<PlayerId>, ()>::new(BTreeSet::new, |_, ()| {})
+let program = Program::<BTreeSet<PlayerId>, ()>::new(BTreeSet::new, |_, (), _| {})
     .theme(Theme::dark())
     .theme_preset("day", Theme::light())
     .theme_for_viewer(|day, viewer| {

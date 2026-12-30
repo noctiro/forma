@@ -6,7 +6,9 @@ Register a world with `Program::world`. Return a `WorldView` from the builder. U
 
 Direct builders declare static content. The workbench can reuse a frame until its observer inputs change. Put changing data and bindings in a `Program` and update its `Store`. Reading an external counter or lock from a direct builder cannot notify a mount. Pumpkin accepts static declarations through `WorldPlacement::view(&world, || world::panel(view()), handler)?`. A program placement uses the same mount and dispatch path.
 
-By default a store change invalidates the declaration. For a world that only reads the score, register `.world(world::memoized("board", |state: &State| state.score), |state| board(state.score))`. Equal keys must produce equivalent content **and bindings**. Include any model fields that affect event handlers, group membership or personal branches. Observer appearance and viewport changes are tracked separately.
+For a board that only displays the score, [derive `Observable`](../crates/forma/guide/model.md#choose-the-update-granularity) and register `.world("board", |state| board(*state.score()))`. An update to the clock alone can then leave the board and its input tickets intact. Reading `state.score` through dereferencing or calling `state.model()` observes the entire model. The store retains one change set, so the mount rebuilds after a gap of two or more revisions.
+
+If the declaration has a compact dependency that stays equal across several commits, use `.world(world::memoized("board", |state: &State| state.score), |state| board(*state.score()))`. This explicit key controls reuse across revisions. Equal keys must produce equivalent content **and bindings**. Include any model fields that affect event handlers, group membership or personal branches. Observer appearance and viewport changes are tracked separately.
 
 For a world with several independent parts, put `world::memo(score, || score_panel(score))` inside the relevant branch. This creates a group with one deferred child. A hit reuses resolved nodes, including handlers and panel namespaces. Give the wrapper a stable sibling key when its position in a list can change. Include anything captured by a message mapper in the dependency. A constant dependency is appropriate only for static declarations.
 
@@ -21,7 +23,7 @@ For a direct `Workbench::world` entry, supply a catalog with `Workbench::localiz
 Build the common environment once in the declaration. Use a branch for each part whose structure or actions depend on a player. A language change alone needs no explicit branch for localized panel text.
 
 ```rust
-fn showroom(model: &Model) -> WorldView<'_, Msg> {
+fn showroom(model: Read<'_, Model>) -> WorldView<'_, Msg> {
     world::group([
         world::block("minecraft:oak_planks"),
         world::item("minecraft:diamond")
@@ -29,15 +31,15 @@ fn showroom(model: &Model) -> WorldView<'_, Msg> {
             .position([0.0, 1.0, 0.0])
             .pickable(),
         world::variant(
-            |viewer| model.team(viewer.player),
-            |team| team_station(model, team),
+            move |viewer| model.teams().get(&viewer.player).copied(),
+            move |team| team_station(model, team),
         ),
-        world::for_viewer(|viewer| personal_controls(model, viewer)),
+        world::for_viewer(move |viewer| personal_controls(model, viewer)),
     ])
 }
 ```
 
-Here the application supplies the model, message type and station builders. Every authorized member with the same team key gets the same branch. Include all inputs that affect its actions in the key or use a personal branch. Keep private data inside the branch that owns it. Validate the current player and business rules again when processing a message.
+Here the application supplies an observable model with a `teams` map, the message type and two builders taking `Read<'_, Model>`. The station builder receives an optional team ID. Every authorized member with the same team key gets the same branch. Include all inputs that affect its actions in the key or use a personal branch. Keep private data inside the branch that owns it. Validate the current player and business rules again when processing a message.
 
 Use sibling keys for reordering and an identity for movement between parents within a branch. Pick a group with an explicit hit shape to move an assembly. A drop handler describes the intended model change. The next declaration determines the committed location. See [world architecture](world-architecture.md) for the difference between ownership and visual continuity.
 
@@ -126,7 +128,8 @@ A shared clip produces one outcome for its playback generation, including when t
 
 | Application change | Declaration choice |
 | --- | --- |
-| Unrelated model fields change frequently | Use `world::memoized` with the complete surface dependency |
+| Unrelated model fields change frequently | Read only the needed fields through their generated getters |
+| Several revisions can pass between presentations | Use `world::memoized` if a single key covers all content and bindings |
 | A large stable display sits beside a changing item | Put `world::memo` around the stable child |
 | Some players share a layout | Select a group with `world::variant` and cache inside it |
 | A value or action belongs to one login | Construct it inside `world::for_viewer` |

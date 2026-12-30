@@ -84,6 +84,7 @@ forma-native-fonts = { path = "crates/native-fonts" }
 anyhow = "1.0.105"
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bytes = "1.12.2"
+const-str = "1.1.0"
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 criterion = { version = "0.8.2", default-features = false }
 form_urlencoded = "1.2.3"
@@ -93,6 +94,7 @@ gloo-net = { version = "0.8.0", default-features = false, features = ["http"] }
 hashbrown = { version = "0.17.2", default-features = false }
 js-sys = "0.3.108"
 leptos = { version = "0.8.23", default-features = false }
+memchr = "2.8.4"
 miniz_oxide = "0.9.1"
 png = "0.18.1"
 gltf = { version = "1.4.1", default-features = false, features = ["utils"] }
@@ -146,6 +148,7 @@ forma-layout = { path = "crates/engine/layout", default-features = false }
 forma-assets = { path = "crates/engine/assets", default-features = false }
 forma-font-compiler = { path = "crates/engine/font-compiler" }
 forma-runtime = { path = "crates/engine/runtime" }
+forma-runtime-macros = { path = "crates/engine/runtime-macros" }
 forma-render = { path = "crates/engine/render" }
 forma-discovery = { path = "crates/engine/discovery" }
 forma-vector = { path = "crates/engine/vector", default-features = false }

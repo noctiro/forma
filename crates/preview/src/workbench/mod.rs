@@ -222,6 +222,8 @@ impl EntryKind {
 struct WorkbenchEntry {
     meta: PreviewEntry,
     kind: EntryKind,
+    // Only program declarations with fully tracked inputs can reuse a frame.
+    delta: Option<ModelDelta>,
     appearance: Option<Arc<Appearance>>,
     post_effects: Option<Arc<ScreenEffects>>,
     personal: bool,
@@ -244,12 +246,22 @@ impl Clone for Motion {
 
 #[derive(Default, Clone)]
 struct MotionState {
+    observed: Option<Observed>,
     events: Vec<(WorkbenchAction, forma_model::AnimationOutcome)>,
     checkpoint: Option<(Arc<Tracks>, Option<Duration>)>,
     tracks: Arc<Tracks>,
     next_motion: Option<Duration>,
 }
 
+#[derive(Clone)]
+struct Observed {
+    revision: u64,
+    fields: forma_runtime::Dependencies,
+    locale: forma_i18n::Localizer,
+    environment: crate::PreviewEnvironment,
+}
+
+type ModelDelta = fn(&Snapshot) -> Option<(u64, &forma_runtime::ChangeSet)>;
 type ScreenEffects = dyn Fn(&Snapshot) -> forma_runtime::PostEffects + Send + Sync;
 type Appearance = dyn Fn(&Snapshot) -> Option<forma_model::Theme> + Send + Sync;
 
@@ -581,6 +593,7 @@ impl Workbench {
                 route: None,
             },
             kind,
+            delta: None,
             appearance: None,
             post_effects: None,
             personal: false,

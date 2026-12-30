@@ -93,15 +93,18 @@ impl Mount {
     pub(in crate::api) fn read<'a>(
         slot: &'a Mutex<Self>,
         mut mount: MutexGuard<'a, Self>,
+        inbox: &Arc<super::Inbox>,
     ) -> Result<(MutexGuard<'a, Self>, Option<Document>), Error> {
         let Some(reader) = mount.reader.clone() else {
             return Ok((mount, None));
         };
         let version = mount.next_version();
         drop(mount);
-        let doc = reader();
+        let (doc, observed) = reader.read();
         let mut mount = lock(slot);
         mount.check_version(version)?;
+        let key = mount.key;
+        observed.install(key, inbox, &mut mount.subscription);
         if doc.is_err() {
             mount.pending = None;
             mount.superseded = 0;

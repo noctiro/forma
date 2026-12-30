@@ -409,7 +409,7 @@ fn canvas_prediction_and_cursor_bindings_reach_the_workbench() {
         size: CursorSize::Large,
         palette: CursorPalette::Dark,
     };
-    let program = forma_runtime::Program::new(|| (), |_, ()| {})
+    let program = forma_runtime::Program::new(|| (), |_, (), _| {})
         .theme(Theme::dark().with_cursor(style))
         .screen("tools", |_| {
             View::from_node(
@@ -454,7 +454,7 @@ fn canvas_prediction_and_cursor_bindings_reach_the_workbench() {
 #[test]
 fn a_scrolling_canvas_suspends_cursor_prediction_until_settled() {
     use forma_model::{Motion, ScrollAxis, ScrollBehavior, View};
-    let program = forma_runtime::Program::new(|| (), |_, ()| {}).screen("rows", |_| {
+    let program = forma_runtime::Program::new(|| (), |_, (), _| {}).screen("rows", |_| {
         View::from_node(
             Node::stack("page").child(
                 Node::column("rows")
@@ -482,7 +482,7 @@ fn a_scrolling_canvas_suspends_cursor_prediction_until_settled() {
 fn world_inspector_scopes_repeated_panel_controls() {
     use forma_model::View;
     use forma_runtime::world;
-    let program = forma_runtime::Program::new(|| (), |_, ()| {}).world("shop", |_| {
+    let program = forma_runtime::Program::new(|| (), |_, (), _| {}).world("shop", |_| {
         let panel = || world::panel(View::from_node(Node::new("buy").size(48, 20).on_click(())));
         world::group([world::item("minecraft:diamond"), panel(), panel()])
     });
@@ -513,16 +513,21 @@ fn world_inspector_scopes_repeated_panel_controls() {
 fn moving_program_panel_keeps_its_pixels_until_a_new_publication() {
     use forma_model::{Motion, View};
     use forma_runtime::world;
-    let program =
-        forma_runtime::Program::new(|| false, |state, ()| *state = true).world("shop", |pressed| {
-            world::panel(View::from_node(
-                Node::new(if *pressed { "sold" } else { "buy" })
-                    .size(320, 180)
-                    .on_click(()),
-            ))
-            .motion_hit(world::MotionHit::Follow)
-            .animation(world::translate_by([0., 0., 0.5]).motion(Motion::ease_out_ms(200)))
-        });
+    let program = forma_runtime::Program::new(
+        || false,
+        |state, (), _| {
+            state.set(true);
+        },
+    )
+    .world("shop", |pressed| {
+        world::panel(View::from_node(
+            Node::new(if *pressed { "sold" } else { "buy" })
+                .size(320, 180)
+                .on_click(()),
+        ))
+        .motion_hit(world::MotionHit::Follow)
+        .animation(world::translate_by([0., 0., 0.5]).motion(Motion::ease_out_ms(200)))
+    });
     let mut session = Workbench::program("World", program)
         .unwrap()
         .into_session()
@@ -547,12 +552,17 @@ fn moving_program_panel_keeps_its_pixels_until_a_new_publication() {
 #[test]
 fn spatial_probe_reports_the_published_hierarchy_without_activating_it() {
     use forma_runtime::world;
-    let program =
-        forma_runtime::Program::new(|| false, |state, ()| *state = true).world("shop", |pressed| {
-            world::group([world::item(if *pressed { "sold" } else { "lamp" })
-                .position([0., 0., 0.5])
-                .on_press(())])
-        });
+    let program = forma_runtime::Program::new(
+        || false,
+        |state, (), _| {
+            state.set(true);
+        },
+    )
+    .world("shop", |pressed| {
+        world::group([world::item(if *pressed { "sold" } else { "lamp" })
+            .position([0., 0., 0.5])
+            .on_press(())])
+    });
     let mut session = Workbench::program("World", program)
         .unwrap()
         .into_session()
@@ -580,10 +590,15 @@ fn spatial_probe_reports_the_published_hierarchy_without_activating_it() {
 #[test]
 fn world_ray_hits_current_object_and_respects_generation() {
     use forma_runtime::world;
-    let program = forma_runtime::Program::new(|| false, |state, ()| *state = true)
-        .world("shop", |pressed| {
-            world::item(if *pressed { "after" } else { "before" }).on_press(())
-        });
+    let program = forma_runtime::Program::new(
+        || false,
+        |state, (), _| {
+            state.set(true);
+        },
+    )
+    .world("shop", |pressed| {
+        world::item(if *pressed { "after" } else { "before" }).on_press(())
+    });
     let mut session = Workbench::program("World", program)
         .unwrap()
         .into_session()
@@ -618,14 +633,19 @@ fn model_catalog_survives_offline_bundle() {
 fn spatial_panel_routes_secondary_and_rejects_stale_ray() {
     use forma_model::View;
     use forma_runtime::world;
-    let program =
-        forma_runtime::Program::new(|| false, |state, ()| *state = true).world("shop", |pressed| {
-            world::panel(View::from_node(
-                Node::new(if *pressed { "sold" } else { "buy" })
-                    .size(320, 180)
-                    .on_secondary(()),
-            ))
-        });
+    let program = forma_runtime::Program::new(
+        || false,
+        |state, (), _| {
+            state.set(true);
+        },
+    )
+    .world("shop", |pressed| {
+        world::panel(View::from_node(
+            Node::new(if *pressed { "sold" } else { "buy" })
+                .size(320, 180)
+                .on_secondary(()),
+        ))
+    });
     let mut session = Workbench::program("World", program)
         .unwrap()
         .into_session()
@@ -643,15 +663,20 @@ fn spatial_panel_routes_secondary_and_rejects_stale_ray() {
 #[test]
 fn world_pickup_is_local_and_secondary_cancels_before_drop() {
     use forma_runtime::world;
-    let program =
-        forma_runtime::Program::new(|| false, |state, ()| *state = true).world("table", |placed| {
-            world::group([
-                world::item("piece").position([0., 0., 2.]).pickable(),
-                world::block(if *placed { "filled" } else { "empty" }).on_drop_with(|event| {
-                    assert!(event.source.is_some());
-                }),
-            ])
-        });
+    let program = forma_runtime::Program::new(
+        || false,
+        |state, (), _| {
+            state.set(true);
+        },
+    )
+    .world("table", |placed| {
+        world::group([
+            world::item("piece").position([0., 0., 2.]).pickable(),
+            world::block(if *placed { "filled" } else { "empty" }).on_drop_with(|event| {
+                assert!(event.source.is_some());
+            }),
+        ])
+    });
     let mut session = Workbench::program("Table", program)
         .unwrap()
         .into_session()
@@ -682,7 +707,7 @@ fn world_panel_root_receives_only_unconsumed_primary_presses() {
         let record = Arc::clone(&messages);
         let p = Program::new(
             || (),
-            move |_, message| record.lock().unwrap().push(message),
+            move |_, message, _| record.lock().unwrap().push(message),
         )
         .world("board", move |_| {
             let view = if control {
@@ -710,7 +735,7 @@ fn world_timer_uses_the_original_login_and_fires_once_without_a_page() {
     };
     let received = Arc::new(Mutex::new(Vec::new()));
     let record = Arc::clone(&received);
-    let program: Program<(), bool> = Program::with_context(
+    let program: Program<(), bool> = Program::new(
         || (),
         move |_, scheduled, ctx| {
             record.lock().unwrap().push(ctx);
@@ -766,11 +791,16 @@ fn comparison_keeps_two_outputs_one_model_and_one_clock() {
     };
     let ticks = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&ticks);
-    let program = forma_runtime::Program::new(|| false, |state, ()| *state = !*state)
-        .world("shop", |pressed| {
-            world::item(if *pressed { "after" } else { "before" }).on_press(())
-        })
-        .screen("menu", |_| forma_model::View::from("menu"));
+    let program = forma_runtime::Program::new(
+        || false,
+        |state, (), _| {
+            state.set(!*state.read());
+        },
+    )
+    .world("shop", |pressed| {
+        world::item(if *pressed { "after" } else { "before" }).on_press(())
+    })
+    .screen("menu", |_| forma_model::View::from("menu"));
     let mut session = Workbench::program("Compare", program)
         .unwrap()
         .players(2)

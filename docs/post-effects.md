@@ -16,15 +16,22 @@ const FROST: PostEffect = PostEffect::new("menu:frost", |fx| {
         .mix(0.85)
 });
 
+#[derive(Clone, Observable)]
+struct State {
+    glass: bool,
+    reverse: bool,
+    trail: bool,
+}
+
 let screen = ScreenSpec::<State>::new("menu")
-    .post_effect_if(FROST, |state, _| state.glass)
+    .post_effect_if(FROST, |state, _| *state.glass())
     .order_post_effects(|state, _, active| {
-        if state.reverse { active.reverse() }
+        if *state.reverse() { active.reverse() }
     });
 let program = Program::new(initial, update).screen(screen, view);
 ```
 
-Use `screen.post_effects([FROST, GLOW])` for always-active effects. Conditional and constant layers append in declaration order. Predicates see the viewer, original player choices (`ctx.preferences`) and effective constraints (`ctx.accessibility`) even on a memoized view. The latter includes the selected theme and host settings. Use `.post_effect_if(TRAIL, |s, ctx| s.trail && !ctx.accessibility.reduced_motion)` to opt out of decorative motion. A clock or history read alone never disables a layer. The preview freezes its animated background under reduced motion while selected programs can still advance. The first active occurrence of each ID wins. The ordering callback can rearrange these entries and inspect their IDs. An empty list releases the screen’s effects.
+Use `screen.post_effects([FROST, GLOW])` for always-active effects. Conditional and constant layers append in declaration order. Predicates see the viewer, original player choices (`ctx.preferences`) and effective constraints (`ctx.accessibility`) even on a memoized view. The latter includes the selected theme and host settings. Use `.post_effect_if(TRAIL, |s, ctx| *s.trail() && !ctx.accessibility.reduced_motion)` to opt out of decorative motion. A clock or history read alone never disables a layer. The preview freezes its animated background under reduced motion while selected programs can still advance. The first active occurrence of each ID wins. The ordering callback can rearrange these entries and inspect their IDs. An empty list releases the screen’s effects.
 
 `Workbench::program` collects every declaration, including initially disabled layers. The native workbench and `Project::workbench` build those resources automatically. Identical declarations share a resource. Conflicting recipes for one ID fail the build. For a standalone project register the declaration with `Project::post_effect`. A standalone Pumpkin page takes IDs via `ScreenPage::post_effects([FROST.id().clone()])`.
 

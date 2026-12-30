@@ -54,6 +54,41 @@ mod native_pack_tests {
     use std::fs;
 
     #[test]
+    fn generated_pack_json_keeps_the_same_key_order_with_serde_preserve_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let mut assets = forma_assets::PackAssets::default();
+        let custom = br#"{ "z": 0, "a": 1 }"#;
+        assets.insert("test", "custom.json", custom.as_slice())?;
+        let blur = forma_post::PostEffect::new("test:blur", |fx| {
+            fx.source().blur(forma_post::Blur::new(2.0))
+        });
+        forma_post::compile(&[blur])?.write_pack(&mut assets)?;
+        Atlas::default()
+            .prepare_pack()?
+            .with_assets(assets)
+            .stage_sources(dir.path(), forma_assets::RESOURCE_PACK_FORMAT)?
+            .publish()?;
+        let pack = dir.path().join("pack");
+        assert_eq!(fs::read(pack.join("assets/test/custom.json"))?, custom);
+        for path in [
+            "pack.mcmeta",
+            "assets/forma/font/ui.json",
+            "assets/forma/font/native.json",
+            "assets/test/post_effect/blur.json",
+        ] {
+            let bytes = fs::read(pack.join(path))?;
+            let mut value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            value.sort_all_objects();
+            assert!(
+                bytes == serde_json::to_vec(&value)?,
+                "unstable keys in {path}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn final_archive_matches_its_index_and_contains_no_external_font_files()
     -> Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;

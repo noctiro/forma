@@ -5,6 +5,30 @@
 //! for shared data or separate stores for personal settings. Each mounted
 //! surface has a [`Session`] for its own focus requests and scroll positions.
 //!
+//! # Observe fields independently
+//!
+//! When only the clock changes, a host can reuse a display that read the score.
+//!
+//! ```
+//! use forma_runtime::{Observable, Program, Tracker};
+//!
+//! #[derive(Default, Observable)]
+//! struct Game {
+//!     score: u32,
+//!     seconds: u32,
+//! }
+//! let app = Program::new(Game::default, |tx, seconds, _| {
+//!     tx.set_seconds(seconds);
+//! });
+//! let mut store = app.store();
+//! let tracker = Tracker::default();
+//! let revision = store.revision();
+//! assert_eq!(*tracker.read(store.model()).score(), 0);
+//! let fields = tracker.finish();
+//! let _ = store.update(&app, 1).unwrap();
+//! assert!(store.unchanged_since(revision, &fields));
+//! ```
+//!
 //! # Processing a message
 //!
 //! For mounted events, [`Store::stage`] validates an entire batch against its
@@ -19,13 +43,13 @@
 //! };
 //! use forma_model::{EngineError, NativeForm};
 //!
-//! let app: Program<String, Option<String>> = Program::new(String::new, |name, value| {
+//! let app: Program<String, Option<String>> = Program::new(String::new, |name, value, _| {
 //!     if let Some(value) = value {
-//!         *name = value;
+//!         name.set(value);
 //!     }
 //!     Effects::none().then(Command::Back)
 //! }).native_form("edit",
-//!     |name| NativeForm::new("Profile").text("name", "Name", name, 24),
+//!     |name| NativeForm::new("Profile").text("name", "Name", name.model(), 24),
 //!     |values| values.and_then(|v| v.text("name").ok().map(str::to_owned)),
 //! );
 //! app.validate()?;
@@ -45,6 +69,10 @@
 //! ```
 //!
 //! See [`Navigator`] for page history and [`Timers`] for delayed messages.
+
+// Observable uses the same absolute path here and in other package targets.
+extern crate self as forma_runtime;
+
 mod context;
 pub mod driver;
 pub use context::{
@@ -54,6 +82,7 @@ pub use forma_model::SessionId;
 mod effects;
 pub mod input;
 mod navigation;
+mod observe;
 pub mod pointer;
 mod screen;
 pub use screen::{ActiveEffect, PostEffects, ScreenContext, ScreenSpec};
@@ -65,11 +94,13 @@ pub mod world;
 pub use world::WorldView;
 
 pub use effects::{Command, Effects};
+pub use forma_runtime_macros::Observable;
 pub use navigation::Navigator;
+pub use observe::{Atom, ChangeSet, Dependencies, Field, Read, Tracker};
 pub use session::{
     FocusMemory, FocusState, MountId, Revision, Session, SessionDiagnostic, SessionSample,
 };
-pub use store::{Model, StagedUpdate, Store};
+pub use store::{StagedUpdate, Store, Transaction};
 pub use surface::{NativeDialogMode, Surface, SurfaceId, SurfaceKind, SurfaceSpec};
 pub use timers::Timers;
 
@@ -88,7 +119,8 @@ pub(crate) fn design_index(theme: &Theme) -> usize {
     theme.style::<DesignIndex>(Default::default(), false).0
 }
 
-type Update<S, M, E> = dyn Fn(&mut Model<'_, S>, M, UpdateContext) -> Effects<M, E> + Send + Sync;
+type Update<S, M, E> =
+    dyn Fn(&mut Transaction<'_, S>, M, UpdateContext) -> Effects<M, E> + Send + Sync;
 
 /// A specific state and scroll position to exercise during resource checks.
 pub struct ViewportSample<S> {
@@ -105,7 +137,7 @@ pub struct ViewportSample<S> {
 type Admission<S, M> = dyn Fn(&S, &UpdateContext, &M) -> bool + Send + Sync;
 type WorldAnimation<M> = dyn Fn(&SurfaceId, world::AnimationEvent) -> Option<M> + Send + Sync;
 type WorldEffect<E> = dyn Fn(&UpdateContext, E) -> Result<(), EngineError> + Send + Sync;
-type Preferences<S> = dyn Fn(&S, Viewer) -> forma_model::ThemePreferences + Send + Sync;
+type Preferences<S> = dyn Fn(Read<'_, S>, Viewer) -> forma_model::ThemePreferences + Send + Sync;
 
 /// An immutable application description shared by one or more hosts.
 ///
@@ -143,24 +175,9 @@ pub struct Program<S, M, E = Infallible> {
 }
 
 impl<S: 'static, M: 'static, E> Program<S, M, E> {
-    /// Define the initial state and reducer. Return `()` for a pure state update.
-    pub fn new<R: Into<Effects<M, E>>>(
-        init: impl Fn() -> S + Send + Sync + 'static,
-        update: impl Fn(&mut S, M) -> R + Send + Sync + 'static,
-    ) -> Self {
-        Self::with_context(init, move |s, m, _| update(s, m))
-    }
-    /// Build a program whose reducer can distinguish actors, mounts and timers.
-    pub fn with_context<R: Into<Effects<M, E>>>(
-        init: impl Fn() -> S + Send + Sync + 'static,
-        update: impl Fn(&mut S, M, UpdateContext) -> R + Send + Sync + 'static,
-    ) -> Self {
-        Self::with_model(init, move |model, message, context| {
-            update(model.write(), message, context)
-        })
-    }
-
     /// Check input against the current model before staging an update.
+    /// Both mounted and world contexts check control input and native form
+    /// responses. Timers and animation events skip this predicate.
     /// Returning false rejects the action and preserves any valid pickup.
     pub fn admit_input(
         mut self,
@@ -191,23 +208,21 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         self.world_animation.is_some()
     }
 
-    /// Defer copying shared state until the reducer explicitly requests a write.
-    ///
-    /// [`Model::read`] lets a command inspect data without invalidating other
-    /// viewers. [`Model::write`] marks this update as a shared change. Both
-    /// [`Self::new`] and [`Self::with_context`] request a write for every message.
+    /// Connect an initial model to a reducer. A staged update copies the model
+    /// only on the first effective in-place write. Whole-model replacements
+    /// move the new value directly into the transaction.
     ///
     /// # Examples
     ///
     /// ```
     /// use forma_runtime::{Command, Effects, Program};
     /// enum Msg { Back, Add }
-    /// let app: Program<u32, Msg> = Program::with_model(
+    /// let app: Program<u32, Msg> = Program::new(
     ///     || 0,
     ///     |model, msg, _| match msg {
     ///         Msg::Back => Effects::from(Command::Back),
     ///         Msg::Add => {
-    ///             *model.write() += 1;
+    ///             model.set(*model.read() + 1);
     ///             Effects::none()
     ///         }
     ///     },
@@ -218,9 +233,9 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     /// let _ = store.update(&app, Msg::Add).expect("model update");
     /// assert_eq!(*store.model(), 1);
     /// ```
-    pub fn with_model<R: Into<Effects<M, E>>>(
+    pub fn new<R: Into<Effects<M, E>>>(
         init: impl Fn() -> S + Send + Sync + 'static,
-        update: impl Fn(&mut Model<'_, S>, M, UpdateContext) -> R + Send + Sync + 'static,
+        update: impl Fn(&mut Transaction<'_, S>, M, UpdateContext) -> R + Send + Sync + 'static,
     ) -> Self {
         Self::empty(
             Arc::new(init),
@@ -351,18 +366,26 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         self
     }
     /// Select preferences independently for each observer.
+    ///
+    /// Keep this function pure. Hosts can reuse its result for the same viewer
+    /// until a model field it read changes. Store changing preferences in the
+    /// model so a transaction can invalidate the affected views.
     pub fn theme_for_viewer(
         mut self,
-        choose: impl Fn(&S, Viewer) -> forma_model::ThemePreferences + Send + Sync + 'static,
+        choose: impl Fn(Read<'_, S>, Viewer) -> forma_model::ThemePreferences + Send + Sync + 'static,
     ) -> Self {
         self.preferences = Some(Arc::new(choose));
         self
     }
     /// Select observer preferences independently of a registered surface.
-    pub fn viewer_preferences(&self, model: &S, viewer: Viewer) -> forma_model::ThemePreferences {
+    pub fn viewer_preferences<'a>(
+        &self,
+        model: impl Into<Read<'a, S>>,
+        viewer: Viewer,
+    ) -> forma_model::ThemePreferences {
         self.preferences
             .as_ref()
-            .map(|choose| choose(model, viewer))
+            .map(|choose| choose(model.into(), viewer))
             .unwrap_or_default()
     }
     /// Whether this surface needs an identity to select its theme.
@@ -370,10 +393,10 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         self.preferences.is_some() && !matches!(surface.kind(), SurfaceKind::NativeForm)
     }
     /// Pure theme inputs, suitable for a declaration cache key.
-    pub fn preferences(
+    pub fn preferences<'a>(
         &self,
         surface: &Surface<S, M>,
-        model: &S,
+        model: impl Into<Read<'a, S>>,
         viewer: Option<Viewer>,
     ) -> forma_model::ThemePreferences {
         if self.uses_viewer_theme(surface)
@@ -475,7 +498,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     /// ```
     /// use forma_runtime::Program;
     ///
-    /// let app: Program<bool, bool> = Program::new(|| false, |muted, value| *muted = value);
+    /// let app: Program<bool, bool> = Program::new(|| false, |muted, value, _| { muted.set(value); });
     /// let mut alex = app.store();
     /// let steve = app.store();
     /// let _ = alex.update(&app, true).expect("model update");
@@ -491,7 +514,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     pub fn screen(
         mut self,
         spec: impl Into<ScreenSpec<S>>,
-        view: impl for<'a> Fn(&'a S) -> View<'a, M> + Send + Sync + 'static,
+        view: impl for<'a> Fn(Read<'a, S>) -> View<'a, M> + Send + Sync + 'static,
     ) -> Self {
         let spec = spec.into();
         self.surfaces.push(
@@ -504,7 +527,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     pub fn world(
         mut self,
         id: impl Into<world::WorldSpec<S>>,
-        build: impl for<'a> Fn(&'a S) -> WorldView<'a, M> + Send + Sync + 'static,
+        build: impl for<'a> Fn(Read<'a, S>) -> WorldView<'a, M> + Send + Sync + 'static,
     ) -> Self {
         self.surfaces
             .push(Surface::world(id.into(), Arc::new(build)));
@@ -516,7 +539,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         mut self,
         id: impl Into<SurfaceSpec>,
         layout: HudPlacement,
-        view: impl for<'a> Fn(&'a S) -> Visual<'a> + Send + Sync + 'static,
+        view: impl for<'a> Fn(Read<'a, S>) -> Visual<'a> + Send + Sync + 'static,
     ) -> Self {
         self.surfaces.push(Surface::view(
             id.into(),
@@ -531,7 +554,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         mut self,
         id: impl Into<SurfaceSpec>,
         mode: NativeDialogMode,
-        view: impl for<'a> Fn(&'a S) -> View<'a, M> + Send + Sync + 'static,
+        view: impl for<'a> Fn(Read<'a, S>) -> View<'a, M> + Send + Sync + 'static,
     ) -> Self {
         self.surfaces.push(Surface::view(
             id.into(),
@@ -549,7 +572,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     pub fn native_form(
         mut self,
         id: impl Into<SurfaceId>,
-        build: impl Fn(&S) -> NativeForm + Send + Sync + 'static,
+        build: impl Fn(Read<'_, S>) -> NativeForm + Send + Sync + 'static,
         submit: impl Fn(Option<FormValues>) -> M + Send + Sync + 'static,
     ) -> Self {
         self.surfaces
@@ -561,7 +584,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     pub fn native_form_localized(
         mut self,
         id: impl Into<SurfaceId>,
-        build: impl Fn(&S, forma_i18n::Localizer) -> NativeForm + Send + Sync + 'static,
+        build: impl Fn(Read<'_, S>, forma_i18n::Localizer) -> NativeForm + Send + Sync + 'static,
         submit: impl Fn(Option<FormValues>) -> M + Send + Sync + 'static,
     ) -> Self {
         self.surfaces.push(Surface::form(id.into(), build, submit));
@@ -571,7 +594,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     pub fn native_form_localized_for_viewer(
         mut self,
         id: impl Into<SurfaceId>,
-        build: impl Fn(&S, Viewer, forma_i18n::Localizer) -> NativeForm + Send + Sync + 'static,
+        build: impl Fn(Read<'_, S>, Viewer, forma_i18n::Localizer) -> NativeForm + Send + Sync + 'static,
         submit: impl Fn(Option<FormValues>) -> M + Send + Sync + 'static,
     ) -> Self {
         self.surfaces
@@ -582,7 +605,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     pub fn screen_for_viewer(
         mut self,
         spec: impl Into<ScreenSpec<S>>,
-        view: impl for<'a> Fn(&'a S, Viewer) -> View<'a, M> + Send + Sync + 'static,
+        view: impl for<'a> Fn(Read<'a, S>, Viewer) -> View<'a, M> + Send + Sync + 'static,
     ) -> Self {
         let spec = spec.into();
         self.surfaces.push(
@@ -596,7 +619,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         mut self,
         id: impl Into<SurfaceSpec>,
         layout: HudPlacement,
-        view: impl for<'a> Fn(&'a S, Viewer) -> Visual<'a> + Send + Sync + 'static,
+        view: impl for<'a> Fn(Read<'a, S>, Viewer) -> Visual<'a> + Send + Sync + 'static,
     ) -> Self {
         self.surfaces.push(Surface::personal(
             id.into(),
@@ -611,7 +634,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
         mut self,
         id: impl Into<SurfaceSpec>,
         mode: NativeDialogMode,
-        view: impl for<'a> Fn(&'a S, Viewer) -> View<'a, M> + Send + Sync + 'static,
+        view: impl for<'a> Fn(Read<'a, S>, Viewer) -> View<'a, M> + Send + Sync + 'static,
     ) -> Self {
         self.surfaces.push(Surface::personal(
             id.into(),
@@ -629,7 +652,7 @@ impl<S: 'static, M: 'static, E> Program<S, M, E> {
     pub fn native_form_for_viewer(
         mut self,
         id: impl Into<SurfaceId>,
-        build: impl Fn(&S, Viewer) -> NativeForm + Send + Sync + 'static,
+        build: impl Fn(Read<'_, S>, Viewer) -> NativeForm + Send + Sync + 'static,
         submit: impl Fn(Option<FormValues>) -> M + Send + Sync + 'static,
     ) -> Self {
         self.surfaces.push(Surface::personal_form(

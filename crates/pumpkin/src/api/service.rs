@@ -15,14 +15,13 @@ const SERVICE: &str = "forma:runtime/v1";
 impl Payload for Runtime {
     fn get_name_static() -> &'static str {
         // Pumpkin compares the payload name before interpreting the shared Rust type.
-        static NAME: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-            format!(
-                "{SERVICE}/{}/motion-channel-clock/cursor/native-26.4/index-{}",
-                env!("CARGO_PKG_VERSION"),
-                forma::assets::INDEX_VERSION
-            )
-        });
-        &NAME
+        const_str::concat!(
+            SERVICE,
+            "/",
+            forma_assets::verify::PLUGIN_RUNTIME,
+            "/index-",
+            forma_assets::INDEX_VERSION,
+        )
     }
     fn get_name(&self) -> &'static str {
         Self::get_name_static()

@@ -123,7 +123,10 @@ impl<K: Eq + Send + Sync + 'static> GroupKey for K {
 #[derive(Clone)]
 pub(crate) struct ScopeKey(Arc<dyn GroupKey>);
 
-pub(crate) type Dependency<S> = Arc<dyn Fn(&S) -> ScopeKey + Send + Sync>;
+// Return a replacement only when the key changed. Compare the concrete
+// value on the stack before putting a new key behind a shared pointer.
+pub(crate) type Dependency<S> =
+    Arc<dyn Fn(&S, Option<&ScopeKey>) -> Option<ScopeKey> + Send + Sync>;
 /// Declaration identity and optional explicit model dependencies.
 pub struct WorldSpec<S> {
     pub(crate) spec: crate::SurfaceSpec,
@@ -147,7 +150,11 @@ pub fn memoized<S, K: Eq + Send + Sync + 'static>(
 ) -> WorldSpec<S> {
     WorldSpec {
         spec: id.into(),
-        dependency: Some(Arc::new(move |model| ScopeKey(Arc::new(key(model))))),
+        dependency: Some(Arc::new(move |model, previous| {
+            let next = key(model);
+            let same = previous.is_some_and(|old| old.0.equals(&next));
+            (!same).then(|| ScopeKey(Arc::new(next)))
+        })),
     }
 }
 impl PartialEq for ScopeKey {
@@ -1469,6 +1476,16 @@ mod tests {
         }
     }
     #[test]
+    fn memoized_world_keys_only_allocate_replacements_for_new_values() {
+        let key = memoized("score", |n: &u32| n / 10).dependency.unwrap();
+        let initial = key(&10, None).unwrap();
+        assert!(key(&19, Some(&initial)).is_none());
+        let changed = key(&20, Some(&initial)).unwrap();
+        assert!(key(&29, Some(&changed)).is_none());
+        assert!(key(&10, Some(&changed)).is_some());
+    }
+
+    #[test]
     fn nested_grouping_shares_only_the_common_nodes() {
         let groups = Cell::new(0);
         let people = Cell::new(0);
@@ -1514,7 +1531,13 @@ mod tests {
     }
     #[test]
     fn program_rebind_invalidates_input() {
-        let app: Program<u32, u32> = Program::new(|| 1, |n, m| *n = m).world("shop", |n| {
+        let app: Program<u32, u32> = Program::new(
+            || 1,
+            |n, m, _| {
+                n.set(m);
+            },
+        )
+        .world("shop", |n| {
             group([
                 item("diamond").on_press(*n),
                 panel(View::from("label")).position([0., 2., 0.]),

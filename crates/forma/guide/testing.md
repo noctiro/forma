@@ -18,7 +18,7 @@ fn node<'a>(frame: &'a Value, key: &str) -> Result<&'a Value, &'static str> {
         .iter().find(|n| n["key"] == key).ok_or("missing control")
 }
 
-let app = Program::new(|| false, |joined, ()| *joined = true)
+let app = Program::new(|| false, |joined, (), _| { joined.set(true); })
     .screen("lobby", |joined| column([
         text(if *joined { "Joined" } else { "Waiting" }).key("status"),
         button("Join").key("join").enabled(!*joined).on_press(()),
@@ -54,15 +54,15 @@ use std::{sync::{Arc, Mutex}, time::Duration};
 enum Msg { Save, Clear }
 struct SaveRequest(u8);
 
-fn update(saved: &mut bool, msg: Msg) -> Effects<Msg, SaveRequest> {
+fn update(saved: &mut Transaction<'_, bool>, msg: Msg, _: UpdateContext) -> Effects<Msg, SaveRequest> {
     match msg {
         Msg::Save => {
-            *saved = true;
+            saved.set(true);
             Effects::none()
                 .then(Command::External(SaveRequest(75)))
                 .then(Command::After(Duration::from_millis(500), Msg::Clear))
         }
-        Msg::Clear => { *saved = false; Effects::none() }
+        Msg::Clear => { saved.set(false); Effects::none() }
     }
 }
 
@@ -101,7 +101,7 @@ use forma::preview::Workbench;
 
 const SHEET: ImageRef = ImageRef::new("team:badge", 4, 2);
 let corner = HudPlacement { anchor: Anchor::TopLeft, ..Default::default() };
-let app = Program::new(|| (), |_, ()| {})
+let app = Program::new(|| (), |_, (), _| {})
     .hud("team", corner, |_| canvas(|p| {
         p.image(Rect::new(0, 0, 20, 20), PixelSheet::new(SHEET, 2, 1).play(2).unwrap());
     }).size(20, 20));

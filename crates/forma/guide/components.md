@@ -22,26 +22,27 @@ A checkbox proposes the next `bool`. The model stores it. On the next frame, the
 ```rust
 use forma::prelude::*;
 
-#[derive(Clone)]
+#[derive(Clone, Observable)]
 struct Rules { teams: bool, size: u32, ranked: bool }
 
 #[derive(Clone)]
 enum Msg { Teams(bool), Size(u32), Ranked(bool) }
 
-fn update(rules: &mut Rules, msg: Msg) {
+fn update(rules: &mut Transaction<'_, Rules>, msg: Msg, _: UpdateContext) {
     match msg {
-        Msg::Teams(on) => rules.teams = on,
-        Msg::Size(n) if rules.teams => rules.size = n.clamp(2, 8),
+        Msg::Teams(on) => { rules.set_teams(on); }
+        Msg::Size(n) if *rules.teams() => { rules.set_size(n.clamp(2, 8)); }
         Msg::Size(_) => {},
-        Msg::Ranked(on) => rules.ranked = on,
+        Msg::Ranked(on) => { rules.set_ranked(on); }
     }
 }
 
-fn rules_view(rules: &Rules) -> View<'_, Msg> {
+fn rules_view(rules: Read<'_, Rules>) -> View<'_, Msg> {
+    let teams = *rules.teams();
     column([
-        checkbox("Use teams", rules.teams, Msg::Teams),
-        stepper(2..=8, rules.size, Msg::Size).enabled(rules.teams),
-        toggle_button("Ranked", rules.ranked, Msg::Ranked),
+        checkbox("Use teams", teams, Msg::Teams),
+        stepper(2..=8, *rules.size(), Msg::Size).enabled(teams),
+        toggle_button("Ranked", *rules.ranked(), Msg::Ranked),
     ]).gap(8)
 }
 
@@ -51,7 +52,7 @@ let mut store = app.store();
 let _ = store.update(&app, Msg::Teams(false)).expect("model update");
 let _ = store.update(&app, Msg::Size(8)).expect("model update");
 assert_eq!(store.model().size, 4);
-let _ = rules_view(store.model()).resolve(app.appearance())?;
+let _ = rules_view(store.model().into()).resolve(app.appearance())?;
 # Ok::<(), EngineError>(())
 ```
 

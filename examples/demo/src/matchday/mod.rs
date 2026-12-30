@@ -1,4 +1,4 @@
-//! One score model, three independent presentations.
+//! One score model shared by a screen, a HUD and two world surfaces.
 use crate::art::{self, hud};
 use forma::model::{
     Align, Background, Corners, Font, Node, Paint, Painter, Rect, Role, Shape, StaticLayerRef,
@@ -105,25 +105,61 @@ pub(crate) fn showroom(score: &Score) -> forma::WorldView<'_, ()> {
 #[cfg(all(feature = "plugin", not(target_arch = "wasm32")))]
 pub(crate) fn program() -> forma::runtime::Program<Score, Message> {
     use forma::prelude::{Command, Effects, Program, ProgramDesign, SurfaceSpec, Visual, design};
-    Program::with_model(Score::default, |score, msg, _| match msg {
+    Program::new(Score::default, |score, msg, _| match msg {
         Message::Open => Effects::from(Command::OpenPage("match".into())),
         Message::Control(Action::Close) => Command::ClosePage.into(),
         Message::Control(Action::Update(change)) => {
-            score.write().apply(change);
+            let mut next = *score.read();
+            next.apply(change);
+            score.set(next);
             Effects::none()
         }
     })
     .localization(&msg::CATALOG)
-    .world("board", |score| panel(score, 1.).map(|()| Message::Open))
-    .world("showroom", |score| showroom(score).map(|()| Message::Open))
+    .world("board", |score| {
+        panel(score.model(), 1.).map(|()| Message::Open)
+    })
+    .world("showroom", |score| {
+        showroom(score.model()).map(|()| Message::Open)
+    })
     .design(design::standard(controls::shared_theme()), |app, ui| {
         app.screen("match", move |score| {
             controls::view(ui, *score, Scope::Shared).map(Message::Control)
         })
     })
     .hud(SurfaceSpec::memoized("score"), SCORE, |score| {
-        Visual::compose(move |ctx| ctx.child(0, Visual::from_node(score_hud(score, ctx.i18n))))
+        Visual::compose(move |ctx| {
+            ctx.child(0, Visual::from_node(score_hud(score.model(), ctx.i18n)))
+        })
     })
+}
+
+#[cfg(all(test, feature = "plugin", not(target_arch = "wasm32")))]
+#[test]
+fn two_viewers_removing_the_last_point_publish_only_one_change() {
+    use forma::runtime::{
+        ConnectionId, MountId, PlayerId, SessionId, UpdateContext, UpdateSource, Viewer,
+    };
+    let app = program();
+    let mut score = app.store();
+    let change = |action| Message::Control(Action::Update(action));
+    let _ = score.update(&app, change(Change::North)).unwrap();
+    let event = |id: u64| UpdateContext::Mounted {
+        viewer: Viewer {
+            player: PlayerId(id.into()),
+            connection: ConnectionId(id),
+        },
+        surface: "match".into(),
+        mount: MountId(id),
+        session: SessionId(id),
+        source: UpdateSource::Input,
+    };
+    // Both players saw 1–0 when they pressed the button.
+    let remove = change(Change::RemoveNorth);
+    let first = score.stage(&app, remove, event(1)).unwrap().store.unwrap();
+    assert_eq!(first.model().points(), [0, 0]);
+    let second = first.stage(&app, remove, event(2)).unwrap();
+    assert!(second.store.is_none());
 }
 
 const SURFACE: u32 = 0x191e24;

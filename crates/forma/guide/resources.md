@@ -19,7 +19,7 @@ fn plate() -> Visual<'static> {
     .size(200, 60)
 }
 
-fn menu(muted: &bool) -> View<'_, bool> {
+fn menu(muted: Read<'_, bool>) -> View<'_, bool> {
     stack([
         static_layer(PLATE),
         switch("Mute music", *muted, |value| value),
@@ -27,7 +27,7 @@ fn menu(muted: &bool) -> View<'_, bool> {
     .size(200, 60)
 }
 
-let app = Program::new(|| false, |muted, value| *muted = value)
+let app = Program::new(|| false, |muted, value, _| { muted.set(value); })
     .static_layer(&PLATE, plate)
     .screen("audio", menu);
 assert!(app.validate().is_ok());
@@ -55,7 +55,7 @@ The initial model shows only **Delete**. `.sample(true)` includes the open promp
 ```rust
 use forma::prelude::*;
 
-fn view(open: &bool) -> View<'_, bool> {
+fn view(open: Read<'_, bool>) -> View<'_, bool> {
     let mut layers = vec![button("Delete").on_press(true)];
     if *open {
         layers.push(modal(card(column([
@@ -67,7 +67,7 @@ fn view(open: &bool) -> View<'_, bool> {
     stack(layers)
 }
 
-let app = Program::new(|| false, |open, next| *open = next)
+let app = Program::new(|| false, |open, next, _| { open.set(next); })
     .screen("entries", view).sample(true);
 assert_eq!(app.samples(), &[true]);
 assert!(!*app.store().model());

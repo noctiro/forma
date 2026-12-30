@@ -1,22 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (Unreleased)
 
-- Target Minecraft Java 26.4.1 (protocol 779) with Pumpkin 0.3.1. Rebuild native plugins and any shared host for [plugin API 17](docs/plugin.md#build-requirements).
-- Verify the same native font advances from either Java 26.4 or 26.4.1. Existing font measurements and resource pack format 104.0 remain compatible.
-- Return `Error::Expired` when a plugin tries to install Forma or start a shared host with a context retained after unload.
-- Keep local build paths out of the macOS install names of packaged plugins and shared hosts.
-- Preserve the exact final point of animated paths, even when the starting coordinates are much larger. Reuse each GLB node's transform across its mesh primitives.
-- Advance stepped animations at the scheduled instant and finish transitions on time. Custom drawings can use [`Motion::sample`](crates/forma/guide/motion.md) to share the same timing.
+Forma's first release targets Minecraft Java Edition 26.4.1 (protocol 779) and Pumpkin 0.3.1 ([plugin API 17](docs/plugin.md#build-requirements)). Players use the standard client with a resource pack.
 
-## 1.0.0
-
-Initial release of Forma, a Rust UI library for Pumpkin plugins targeting Minecraft Java Edition 26.4. Players can use the standard client with a resource pack.
-
-### Added
+### UI and state
 
 - Build screens, HUDs, world panels, native dialogs and forms with a declarative Rust API.
-- Share a model across multiple views or keep state and language preferences separate for each player.
+- Share a model across views or keep state and language preferences separate for each player.
+- Define updates with `Program::new` and `Transaction`. Derive [`Observable`](crates/forma/guide/model.md#choose-the-update-granularity) to track which fields each view reads and skip unrelated updates.
+- Use `State::set` to publish only changed values or `State::replace` to force a refresh.
+- Animate paths, transitions and 3D scenes. Custom drawings can share the animation clock through [`Motion::sample`](crates/forma/guide/motion.md).
+
+### Preview and packaging
+
 - Preview interfaces in a browser without running Minecraft or Pumpkin. Inspect layout, hit regions and keyboard focus, or export a standalone HTML preview powered by WebAssembly.
-- Generate and verify resource packs, then package plugins with an embedded or shared Forma runtime.
+- Generate reproducible resource packs in format 104.0 and verify native font measurements against Java Edition 26.4 or 26.4.1.
+- Package plugins with an embedded runtime or build them together with a shared host. Bundle verification checks the runtime, plugin role, resource index and archive.
 - Explore the [examples](examples/README.md), from a single audio setting in Quickstart to a multiplayer scoreboard in the [Demo](examples/demo/README.md).

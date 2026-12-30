@@ -12,10 +12,19 @@ publish = false
 workspace = true
 
 [dependencies]
+forma-runtime-macros.workspace = true
 serde.workspace = true
 forma-spatial.workspace = true
 smallvec.workspace = true
+smol_str.workspace = true
 forma-i18n.workspace = true
 forma-model.workspace = true
 forma-post.workspace = true
 forma-render.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "transactions"
+harness = false

@@ -243,6 +243,7 @@ impl WorkbenchLocal {
         mut tracks: Tracks,
         next_motion: Option<Duration>,
         events: Vec<(WorkbenchAction, forma_model::AnimationOutcome)>,
+        observed: Option<super::Observed>,
     ) {
         let next_motion = if tracks.needs_layout() && tracks.playing(self.elapsed) {
             let delay = self.frame_interval(self.motion_policy());
@@ -251,7 +252,12 @@ impl WorkbenchLocal {
             next_motion
         };
         tracks.settle(self.elapsed);
+        // Pausing a clip can stop its clock without discarding the last sample.
+        // Keep the observation only for a fully idle, published declaration.
+        let observed = observed
+            .filter(|_| events.is_empty() && next_motion.is_none() && !tracks.retains_sample());
         if let Ok(mut state) = self.motion.0.lock() {
+            state.observed = observed;
             state.tracks = Arc::new(tracks);
             state.next_motion = if events.is_empty() {
                 next_motion
@@ -437,6 +443,9 @@ impl PreviewState<Workbench> for WorkbenchLocal {
                 state.tracks = tracks;
                 state.next_motion = next;
             }
+            if !published {
+                state.observed = None;
+            }
             let events = std::mem::take(&mut state.events);
             drop(state);
             if published
@@ -544,7 +553,26 @@ impl PreviewState<Workbench> for WorkbenchLocal {
         let engine = self.registry.engine(index.text());
         match &entry.kind {
             EntryKind::Screen(view_fn) | EntryKind::Hud(view_fn) => {
+                // Only reuse a published, idle declaration on an adjacent commit.
+                // Local state, themes and effects have their own invalidation sources.
+                let delta = entry
+                    .delta
+                    .filter(|_| !self.state.session.has_view_inputs())
+                    .and_then(|read| read(&self.state));
+                let locale = self.content_locale();
+                if let (Some(previous), Some((revision, changes))) = (previous, delta)
+                    && let Ok(mut state) = self.motion.0.lock()
+                    && let Some(observed) = &mut state.observed
+                    && observed.revision.checked_add(1) == Some(revision)
+                    && observed.locale == locale
+                    && observed.environment == self.state.environment
+                    && !observed.fields.intersects(changes)
+                {
+                    observed.revision = revision;
+                    return Ok((previous.clone(), Damage::None));
+                }
                 let Drawing {
+                    fields,
                     view,
                     tracks: mut next_tracks,
                     next: playing,
@@ -577,7 +605,13 @@ impl PreviewState<Workbench> for WorkbenchLocal {
                 }
                 frame.bind_layout(index, &mut next_tracks, self.elapsed)?;
                 let damage = same_entry.map_or(Damage::Full, |prev| frame.damage_since(prev));
-                self.commit_tracks(next_tracks, playing, events);
+                let observed = delta.map(|(revision, _)| super::Observed {
+                    revision,
+                    fields,
+                    locale,
+                    environment: self.state.environment,
+                });
+                self.commit_tracks(next_tracks, playing, events, observed);
                 Ok((
                     if matches!(entry.kind, EntryKind::Hud(_)) {
                         PreviewSurface::Hud(frame)
@@ -610,7 +644,7 @@ impl PreviewState<Workbench> for WorkbenchLocal {
                     events.push((action.clone(), outcome))
                 });
                 let frame = NativeDialogFrame::render(&engine, index, spec)?;
-                self.commit_tracks(next_tracks, playing, events);
+                self.commit_tracks(next_tracks, playing, events, None);
                 Ok((PreviewSurface::NativeDialog(frame), Damage::Full))
             }
             EntryKind::World(view_fn) => {
@@ -702,13 +736,13 @@ impl PreviewState<Workbench> for WorkbenchLocal {
                     Some(PreviewSurface::World(old)) => frame.damage_from(old),
                     _ => Damage::Full,
                 };
-                self.commit_tracks(Tracks::default(), next, events);
+                self.commit_tracks(Tracks::default(), next, events, None);
                 Ok((PreviewSurface::World(frame), damage))
             }
             EntryKind::NativeForm(builder, _) => {
                 let form = builder(&self.state)?;
                 form.validate()?;
-                self.commit_tracks(Tracks::default(), None, Vec::new());
+                self.commit_tracks(Tracks::default(), None, Vec::new(), None);
                 Ok((PreviewSurface::NativeForm(form), Damage::Full))
             }
         }

@@ -41,6 +41,9 @@ fn sparse(len: usize, capacity: usize) -> bool {
 #[derive(Default)]
 struct Queue {
     dirty: FxHashMap<usize, Weak<Subscribers>>,
+    // A mount owns one model subscription. Only a pending job can enqueue
+    // the same mount through a second group.
+    has_jobs: bool,
     events: Vec<Event>,
     ready: Vec<(Key, Task)>,
     // Only internally assigned mount IDs reach this set.
@@ -169,25 +172,29 @@ impl Inbox {
         let mut ready = std::mem::take(&mut queue.ready);
         let Queue {
             dirty,
+            has_jobs,
             active,
             due,
             seen,
             ..
         } = &mut *queue;
         let groups = dirty.len();
-        let multiple_groups = groups > 1;
+        let deduplicate = std::mem::take(has_jobs) && groups > 1;
         for group in dirty.drain().filter_map(|(_, group)| group.upgrade()) {
             let keys = lock(&group.keys);
-            ready.reserve(keys.len().saturating_sub(ready.len()));
-            if multiple_groups {
-                seen.reserve(keys.len().saturating_sub(seen.len()));
-            }
-            if !multiple_groups && active.is_empty() {
-                keys.for_each(|key| ready.push((key, Task::Render)));
+            if !deduplicate && active.is_empty() {
+                keys.append_renders(&mut ready);
                 continue;
             }
+            if deduplicate {
+                // A completion can cover the same full set as a model update.
+                ready.reserve(keys.len().saturating_sub(ready.len()));
+                seen.reserve(keys.len().saturating_sub(seen.len()));
+            } else {
+                ready.reserve(keys.len());
+            }
             keys.for_each(|key| {
-                if multiple_groups && !seen.insert(key) {
+                if deduplicate && !seen.insert(key) {
                     return;
                 }
                 if active.is_empty() {
@@ -209,7 +216,7 @@ impl Inbox {
             *dirty = FxHashMap::default();
         }
         let groups_end = ready.len();
-        if multiple_groups {
+        if deduplicate {
             if seen.len() > MAX_RETAINED {
                 *seen = FxHashSet::default();
             } else {
@@ -242,12 +249,15 @@ impl Inbox {
         drop(queue);
         // A model change and a frame completion can reach the same mount.
         // Keep the timed tasks in deadline order after the group reads.
-        if multiple_groups {
+        if deduplicate {
             ready[..groups_end].sort_unstable_by_key(|&(key, _)| key);
         }
         visit(&ready);
-        if ready.capacity() <= MAX_RETAINED && ready.capacity() != 0 {
+        if ready.len() <= MAX_RETAINED && ready.capacity() != 0 {
             ready.clear();
+            // Uneven groups can make Vec double past the limit even when
+            // every live key fits. Keep that batch reusable on the next tick.
+            ready.shrink_to(MAX_RETAINED);
             lock(&self.0).ready = ready;
         }
     }
@@ -367,6 +377,61 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_model_group_switches_deliver_a_key_once_per_tick_without_a_seen_set() {
+        let inbox = Arc::new(Inbox::default());
+        let a = Arc::new(Subscribers::new(&inbox));
+        let b = Arc::new(Subscribers::new(&inbox));
+        let key = Key::Page(crate::PageId(1));
+        let mut watch = Some(a.subscribe(key));
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                for _ in 0..1024 {
+                    inbox.switch_model(&mut watch, key, Some(&b));
+                    inbox.switch_model(&mut watch, key, Some(&a));
+                }
+            });
+            start.wait();
+            for _ in 0..1024 {
+                a.invalidate_model();
+                b.invalidate_model();
+                assert_eq!(inbox.due(Instant::now()), [(key, Task::Render)]);
+            }
+        });
+        assert_eq!(lock(&inbox.0).seen.capacity(), 0);
+        // The same key can also be waiting for an asynchronous frame.
+        let job = Arc::new(Subscribers::new(&inbox));
+        let _pending = job.subscribe(key);
+        a.invalidate_model();
+        b.invalidate_model();
+        job.wake();
+        assert_eq!(inbox.due(Instant::now()), [(key, Task::Render)]);
+        assert!(!lock(&inbox.0).has_jobs);
+    }
+
+    #[test]
+    fn uneven_model_groups_reuse_one_bounded_batch() {
+        let inbox = Arc::new(Inbox::default());
+        let a = Arc::new(Subscribers::new(&inbox));
+        let b = Arc::new(Subscribers::new(&inbox));
+        let _mounted: Vec<_> = (0..MAX_RETAINED)
+            .map(|i| {
+                let group = if i < MAX_RETAINED * 3 / 4 { &a } else { &b };
+                group.subscribe(Key::Page(crate::PageId(i as u64)))
+            })
+            .collect();
+        a.invalidate_model();
+        assert_eq!(inbox.due(Instant::now()).len(), MAX_RETAINED * 3 / 4);
+        for _ in 0..3 {
+            a.invalidate_model();
+            b.invalidate_model();
+            assert_eq!(inbox.due(Instant::now()).len(), MAX_RETAINED);
+            assert_eq!(lock(&inbox.0).ready.capacity(), MAX_RETAINED);
+        }
+    }
+
+    #[test]
     fn a_full_batch_reuses_storage_until_the_number_of_live_keys_exceeds_the_limit() {
         let inbox = Arc::new(Inbox::default());
         let model = Arc::new(Subscribers::new(&inbox));
@@ -389,6 +454,7 @@ mod tests {
             let queue = lock(&inbox.0);
             assert!(queue.seen.is_empty());
             assert!(queue.seen.capacity() >= MAX_RETAINED);
+            assert_eq!(queue.ready.capacity(), MAX_RETAINED);
         }
     }
 
@@ -481,7 +547,7 @@ mod tests {
                 inbox.schedule(key, Task::Animation, now);
                 inbox.schedule(key, Task::Render, now);
             }
-            state.invalidate();
+            state.invalidate_model();
             job.wake();
             assert_eq!(inbox.due(now), [(key, Task::Render)]);
             assert!(inbox.due(now).is_empty());

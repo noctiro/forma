@@ -31,7 +31,10 @@ impl<M: 'static, E> ScrollBatch<M, E> {
                     next.as_ref()
                         .unwrap_or(base)
                         .stage(program, message, context.clone())?;
-                if let Some(store) = update.store {
+                if let Some(mut store) = update.store {
+                    if let Some(previous) = &next {
+                        store.include_changes(previous);
+                    }
                     next = Some(store);
                 }
                 let navigate = update.effects.navigates();
@@ -139,8 +142,8 @@ mod tests {
     fn program() -> Program<u32, Message> {
         Program::new(
             || 0,
-            |n: &mut u32, message| {
-                *n += 1;
+            |n, message, _| {
+                n.set(*n.read() + 1);
                 match message {
                     Message::Add => {
                         Effects::from(Command::After(Duration::from_secs(1), Message::Add))
@@ -211,6 +214,43 @@ mod tests {
         assert!(!admitted.get());
         assert_eq!(state.read(|s| *s.model()), 0);
         assert!(original.viewports().is_empty());
+    }
+
+    #[test]
+    fn a_wheel_batch_publishes_the_union_of_its_changed_fields() {
+        #[derive(Clone, Default, forma_runtime::Observable)]
+        struct Scroll {
+            child: u32,
+            parent: u32,
+        }
+        let app: Program<Scroll, bool> = Program::new(Scroll::default, |tx, parent, _| {
+            if parent {
+                tx.set_parent(1);
+            } else {
+                tx.set_child(1);
+            }
+        })
+        .screen("sheet", |_| forma_model::View::from("sheet"));
+        let mut batch = ScrollBatch {
+            session: Arc::default(),
+            commands: vec![],
+        };
+        let store = batch
+            .stage(
+                &app.store(),
+                &app,
+                &context(&batch.session),
+                &[Binding::constant(false), Binding::constant(true)],
+                &[(0, MOVEMENT), (1, MOVEMENT)],
+                |_, _| true,
+            )
+            .unwrap()
+            .unwrap();
+        for key in [Scroll::CHILD, Scroll::PARENT] {
+            let tracker = forma_runtime::Tracker::default();
+            assert_eq!(*tracker.read(store.model()).field(key), 1);
+            assert!(tracker.finish().intersects(store.changes()));
+        }
     }
 
     #[test]

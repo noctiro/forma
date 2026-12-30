@@ -64,6 +64,30 @@ fn each_configuration_reaches_the_runtime_without_losing_its_budget() {
 }
 
 #[test]
+fn a_passive_page_can_gain_and_release_actions_on_later_reads() {
+    let inbox = Arc::new(Inbox::default());
+    let choice = State::new(None::<u8>);
+    let page = Page::screen(choice.bind(|choice| match choice {
+        Some(id) => Node::new("choice").on_click(*id),
+        None => Node::new("choice"),
+    }))
+    .on_action(|_, _| Ok(()));
+    let (_, feed) = page.prepare(KEY, &inbox).unwrap();
+    assert!(feed.initial.actions.is_none());
+    let reader = feed.reader.as_ref().unwrap();
+    for next in [Some(7), None, Some(9)] {
+        assert!(choice.set(next));
+        assert_eq!(inbox.due(Instant::now()), [(KEY, Task::Render)]);
+        let doc = reader.read().0.unwrap();
+        let actions = doc
+            .actions
+            .as_ref()
+            .map(|table| table.values().downcast_ref::<Vec<u8>>().unwrap().as_slice());
+        assert_eq!(actions, next.as_ref().map(std::slice::from_ref));
+    }
+}
+
+#[test]
 fn bound_content_drives_one_read_after_multiple_writes_and_unsubscribes_on_drop() {
     let inbox = Arc::new(Inbox::default());
     let state = State::new(1_u8);
@@ -96,7 +120,7 @@ fn bound_content_drives_one_read_after_multiple_writes_and_unsubscribes_on_drop(
         inbox.due(Instant::now()).as_slice(),
         [(KEY, Task::Render)]
     ));
-    let updated = feed.reader.as_ref().unwrap()().unwrap();
+    let updated = feed.reader.as_ref().unwrap().read().0.unwrap();
     assert_eq!(updated.view.semantic_label().as_deref(), Some("3"));
     assert_eq!(
         updated.actions.unwrap().values().downcast_ref::<Vec<u8>>(),

@@ -64,7 +64,7 @@ The view derives the button’s enabled state from the score. `update` enforces 
 | Focus, control drafts and scroll position | The page’s `Session` and stable control keys | `Back` restores the saved session. A new mount starts fresh. |
 | Board visibility and edit permissions | The plugin’s panel access rules and message filter | Checked on the server |
 
-Both `Program::with_context` and `Program::with_model` identify who sent a message. Choose `with_model` when a message can return commands without changing shared data. In the scoreboard, `Edit` opens one player’s page and `AddPoint` writes to the match.
+`Program::new` passes the initiating context to every reducer. In the scoreboard, `Edit` opens one player’s page and `AddPoint` writes to the match.
 
 A viewer-specific builder such as `screen_for_viewer` identifies who reads the result. In the [two-player lobby](../crates/forma/guide/players.md), a click changes Alex’s checkbox and the shared count. Sam’s checkbox stays off.
 

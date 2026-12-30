@@ -42,7 +42,7 @@ impl PlayerUi {
         if self.music.is_none() {
             next.demo.music.apply(crate::music::Command::Stop);
         }
-        self.session.set(next);
+        self.session.replace(next);
         score.and(music).and(board)
     }
 }
@@ -187,7 +187,7 @@ async fn load(context: &Arc<Context>) -> Result<Arc<Showcase>, String> {
             {
                 let mut state = views.session.read(Clone::clone);
                 state.demo.set_client_locale(tag);
-                views.session.set(state);
+                views.session.replace(state);
             }
         })
         .map_err(|e| e.to_string())?;

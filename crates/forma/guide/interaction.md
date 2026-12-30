@@ -78,7 +78,7 @@ Use `Program::theme` for appearance and `Program::pointer` for rotation sensitiv
 use forma::prelude::*;
 
 let gain = PointerSettings::default().with_sensitivity(6.0, 4.0)?;
-let app = Program::new(|| (), |_, ()| {}).pointer(gain)
+let app = Program::new(|| (), |_, (), _| {}).pointer(gain)
     .screen("editor", |_| button("Draw").on_press(()));
 assert_eq!(app.pointer_settings().sensitivity(), [6.0, 4.0]);
 assert!(gain.with_sensitivity(0.0, 4.0).is_err());
@@ -101,13 +101,13 @@ enum Msg { Save }
 #[derive(Debug, PartialEq)]
 struct SaveTeam(String);
 
-fn update(name: &mut Model<'_, String>, _: Msg, _: UpdateContext) -> Effects<Msg, SaveTeam> {
+fn update(name: &mut Transaction<'_, String>, _: Msg, _: UpdateContext) -> Effects<Msg, SaveTeam> {
     Effects::none()
         .then(Command::External(SaveTeam(name.read().clone())))
         .then(Command::Back)
 }
 
-let app = Program::with_model(|| String::from("North"), update)
+let app = Program::new(|| String::from("North"), update)
     .screen("edit", |_| button("Save").on_press(Msg::Save));
 let mut state = app.store();
 let commands = state.update(&app, Msg::Save).expect("model update");
@@ -147,14 +147,14 @@ enum Msg {
     Save,
 }
 
-fn update(_: &mut (), message: Msg) -> Effects<Msg> {
+fn update(_: &mut Transaction<'_, ()>, message: Msg, _: UpdateContext) -> Effects<Msg> {
     match message {
         Msg::Edit => Command::Focus(NodeId::new("profile").child("save")).into(),
         Msg::Save => Effects::none(),
     }
 }
 
-fn view(_: &()) -> View<'_, Msg> {
+fn view(_: Read<'_, ()>) -> View<'_, Msg> {
     column([
         button("Edit").autofocus().on_press(Msg::Edit)
             .on_shortcut(Shortcut::ShiftRight, Msg::Save),
@@ -164,7 +164,7 @@ fn view(_: &()) -> View<'_, Msg> {
     .on_page_shortcut(Shortcut::ShiftLeft, Msg::Edit)
 }
 
-let resolved = view(&()).resolve(&Theme::dark())?;
+let resolved = view((&()).into()).resolve(&Theme::dark())?;
 assert_eq!(resolved.tree().children[1].key, "profile/save");
 # Ok::<(), EngineError>(())
 ```

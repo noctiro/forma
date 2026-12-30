@@ -36,9 +36,9 @@ catalog! {
 #[derive(Clone)]
 pub enum Msg { Add, English, Follow }
 
-fn update(points: &mut u32, msg: Msg) -> Effects<Msg> {
+fn update(points: &mut Transaction<'_, u32>, msg: Msg, _: UpdateContext) -> Effects<Msg> {
     match msg {
-        Msg::Add => { *points = points.saturating_add(1); Effects::none() }
+        Msg::Add => { points.set(points.read().saturating_add(1)); Effects::none() }
         Msg::English => Command::SetLocale(LocalePreference::Fixed("en-US".into())).into(),
         Msg::Follow => Command::SetLocale(LocalePreference::Auto).into(),
     }

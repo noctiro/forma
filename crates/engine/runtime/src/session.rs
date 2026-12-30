@@ -158,6 +158,17 @@ impl Session {
         }
     }
 
+    /// Whether the current declaration can depend on local input state.
+    /// Hosts may reuse a stateless drawing without retaining a session copy.
+    pub fn has_view_inputs(&self) -> bool {
+        self.sampling
+            || self.panels.is_some()
+            || !self.locals.is_empty()
+            || self.pending_focus.is_some()
+            || !self.animation_requests.is_empty()
+            || self.viewports != Viewports::default()
+    }
+
     /// Whether successful publication needs to consume a focus, scroll or animation request.
     pub fn has_pending_requests(&self) -> bool {
         self.pending_focus.is_some()

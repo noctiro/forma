@@ -175,8 +175,10 @@ pub(crate) struct Publication {
 
 /// One binding pass for an entire declaration, independent of the mount handler.
 pub(crate) struct BoundView<A> {
+    pub dependencies: forma_runtime::Dependencies,
     pub view: Arc<Declaration>,
-    pub values: Arc<Vec<A>>,
+    /// Passive declarations have no action table to allocate or retain.
+    pub values: Option<Arc<Vec<A>>>,
     /// None uses page defaults. A program can explicitly publish an empty list.
     pub post_effects: Option<forma_runtime::PostEffects>,
     pub publication: Option<crate::declaration::Publication>,
@@ -185,7 +187,8 @@ impl<A> Clone for BoundView<A> {
     fn clone(&self) -> Self {
         Self {
             view: Arc::clone(&self.view),
-            values: Arc::clone(&self.values),
+            values: self.values.clone(),
+            dependencies: self.dependencies.clone(),
             post_effects: self.post_effects.clone(),
             publication: self.publication.clone(),
         }
@@ -218,11 +221,13 @@ impl<A> BoundView<A> {
             None => root,
         };
         let (indexed, values) = Resolved::from(root).into_indexed();
+        let values = values.into_vec();
         let mut view = Declaration::new(indexed);
         configure(&mut view);
         Ok(Self {
             view: Arc::new(view),
-            values: Arc::new(values.into_vec()),
+            values: (!values.is_empty()).then(|| Arc::new(values)),
+            dependencies: forma_runtime::Dependencies::all(),
             post_effects: Default::default(),
             publication: None,
         })

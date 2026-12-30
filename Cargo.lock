@@ -1446,6 +1446,7 @@ dependencies = [
  "glam",
  "gltf",
  "image",
+ "memchr",
  "png",
  "serde",
  "serde_json",
@@ -1677,6 +1678,7 @@ name = "forma-pumpkin"
 version = "1.0.0"
 dependencies = [
  "bytes",
+ "const-str",
  "forma",
  "forma-assets",
  "forma-i18n",
@@ -1724,13 +1726,26 @@ dependencies = [
 name = "forma-runtime"
 version = "1.0.0"
 dependencies = [
+ "criterion",
  "forma-i18n",
  "forma-model",
  "forma-post",
  "forma-render",
+ "forma-runtime-macros",
  "forma-spatial",
  "serde",
  "smallvec",
+ "smol_str",
+]
+
+[[package]]
+name = "forma-runtime-macros"
+version = "1.0.0"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.11",
 ]
 
 [[package]]

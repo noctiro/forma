@@ -2,7 +2,7 @@
 //!
 //! Start with [`prelude`]. A [`View`](model::View) borrows the model to describe
 //! the current controls. A control emits a message when activated. The update
-//! function changes the model, and the host asks for a fresh view.
+//! function changes the model. The host refreshes views that read the changed fields.
 //!
 //! See [how a Forma UI works](guide#how-a-forma-ui-works) for the relationship
 //! between a program, its shared data and each player's local state.
@@ -21,14 +21,14 @@
 //!     Reset,
 //! }
 //!
-//! fn update(muted: &mut bool, msg: Msg) {
-//!     *muted = match msg {
+//! fn update(muted: &mut Transaction<'_, bool>, msg: Msg, _: UpdateContext) {
+//!     muted.set(match msg {
 //!         Msg::SetMuted(value) => value,
 //!         Msg::Reset => false,
-//!     };
+//!     });
 //! }
 //!
-//! fn view(ui: Ui<impl Design>, muted: &bool) -> View<'_, Msg> {
+//! fn view(ui: Ui<impl Design>, muted: Read<'_, bool>) -> View<'_, Msg> {
 //!     column([
 //!         ui.switch("Mute music", *muted, Msg::SetMuted),
 //!         ui.button("Reset", Msg::Reset).enabled(*muted),
@@ -36,7 +36,7 @@
 //! }
 //!
 //! let app = Program::new(|| false, update).design(design::standard(Theme::dark()),
-//!     |app, ui| app.screen("audio", move |state| view(ui, state)));
+//!     |app, ui| app.screen("audio", move |muted| view(ui, muted)));
 //! app.validate()?;
 //! let mut store = app.store();
 //! let _ = store.update(&app, Msg::SetMuted(true)).expect("model update");

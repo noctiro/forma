@@ -229,7 +229,7 @@ fn world_feedback_is_private_even_without_a_tooltip() {
 
 #[test]
 fn program_rejects_duplicate_presets_and_applies_preferences_to_all_world_panels() {
-    let program = Program::<(), ()>::new(|| (), |_, _| {})
+    let program = Program::<(), ()>::new(|| (), |_, _, _| {})
         .theme_preset("light", Theme::light())
         .theme_for_viewer(|_, _| ThemePreferences::preset("light"))
         .world("public", |_| world::panel(control()))
@@ -267,22 +267,27 @@ fn program_rejects_duplicate_presets_and_applies_preferences_to_all_world_panels
 fn open_canvas_switches_player_preset_and_preserves_focus() {
     use forma::preview::Workbench;
     use serde_json::Value;
-    let program = Program::<bool, ()>::new(|| false, |day, ()| *day = !*day)
-        .theme_preset(
-            "day",
-            Theme::light().with_cursor(CursorStyle {
-                size: CursorSize::Large,
-                palette: CursorPalette::Dark,
-            }),
-        )
-        .theme_for_viewer(|day, viewer| {
-            if *day && viewer.player == PlayerId(1) {
-                ThemePreferences::preset("day")
-            } else {
-                ThemePreferences::default()
-            }
-        })
-        .screen("settings", |_| control());
+    let program = Program::<bool, ()>::new(
+        || false,
+        |day, (), _| {
+            day.set(!*day.read());
+        },
+    )
+    .theme_preset(
+        "day",
+        Theme::light().with_cursor(CursorStyle {
+            size: CursorSize::Large,
+            palette: CursorPalette::Dark,
+        }),
+    )
+    .theme_for_viewer(|day, viewer| {
+        if *day && viewer.player == PlayerId(1) {
+            ThemePreferences::preset("day")
+        } else {
+            ThemePreferences::default()
+        }
+    })
+    .screen("settings", |_| control());
     let mut session = Workbench::program("Test", program)
         .unwrap()
         .into_session()
@@ -353,7 +358,7 @@ fn label_roles_and_explicit_foregrounds_survive_nested_content() {
 
 #[test]
 fn missing_preset_has_a_diagnostic_and_falls_back_with_player_overrides() {
-    let program = Program::<(), ()>::new(|| (), |_, _| {}).theme(Theme::light());
+    let program = Program::<(), ()>::new(|| (), |_, _, _| {}).theme(Theme::light());
     let mut p = ThemePreferences::preset("removed");
     p.colors.insert(Color::Accent, 0x123456);
     p.accessibility.reduced_motion = true;
@@ -432,7 +437,7 @@ fn inactive_preset_and_hover_only_image_are_included_in_pack_discovery() {
         .with_style(ButtonStyle::default().hovered(PaintPatch::default().background(image)));
     let bench = Workbench::program(
         "Textures",
-        Program::<(), ()>::new(|| (), |_, _| {})
+        Program::<(), ()>::new(|| (), |_, _, _| {})
             .theme_preset("unused", alt)
             .screen("main", |_| button("Test").on_press(())),
     )
@@ -926,7 +931,7 @@ fn feedback_ticks_reuse_the_view_and_stop_when_the_transition_finishes() {
     for (smooth, interval) in [(false, 50), (true, 17)] {
         let calls = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&calls);
-        let program = Program::new(|| (), |_, ()| ())
+        let program = Program::new(|| (), |_, (), _| ())
             .theme(Theme::dark().with_motion_for(
                 forma::model::MotionRole::Interaction,
                 Motion::new().duration_ms(100),

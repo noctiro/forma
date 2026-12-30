@@ -13,6 +13,7 @@ Start at the [public API](../crates/forma/src/lib.rs) or a working [example](../
 | Stage | Where to start |
 | --- | --- |
 | Define a program | [Program and surfaces](../crates/engine/runtime/src/lib.rs), [store](../crates/engine/runtime/src/store.rs), [effects](../crates/engine/runtime/src/effects.rs), [mounted state](../crates/engine/runtime/src/session.rs), [input routing](../crates/engine/runtime/src/input.rs), [navigation](../crates/engine/runtime/src/navigation.rs) |
+| Trace a field change | [Accessor generation](../crates/engine/runtime-macros/src/lib.rs), [read tracking](../crates/engine/runtime/src/observe.rs), [transactions](../crates/engine/runtime/src/store.rs), [mount subscriptions](../crates/pumpkin/src/state.rs), [tick dispatch](../crates/pumpkin/src/schedule/mod.rs) |
 | Place a world hierarchy | [Declarations](../crates/engine/runtime/src/world.rs), [observer batches](../crates/engine/runtime/src/world/mount.rs), [spatial storage](../crates/engine/spatial/src/tree.rs), [ray tests](../crates/engine/spatial/src/picking.rs), [pickup and placement](../crates/engine/runtime/src/world/interaction.rs) |
 | Display a model | [Native entities](../crates/pumpkin/src/world/display/models.rs), [GLB importer](../crates/engine/assets/src/models/glb.rs), [WebGL stage](../crates/preview/src/web/client/world.rs) |
 | Declare a component | [View resolution](../crates/engine/model/src/view/mod.rs), [tree and binding table](../crates/engine/model/src/view/resolved.rs), [modifiers](../crates/engine/model/src/view/properties.rs), [input and keys](../crates/engine/model/src/view/input.rs), [virtual lists](../crates/engine/model/src/virtual_list/mod.rs) |
@@ -60,7 +61,7 @@ Keep reusable controls in `forma-widgets` as ordinary view builders. Put shared 
 | [Assets](../crates/engine/assets/) and [font compiler](../crates/engine/font-compiler/) | Build the glyph atlas, recipes and pack | Model, projection and vector support, with the compiler also using assets |
 | [Renderer](../crates/engine/render/) | Prepare frames and route input against their geometry | Motion, layout, projection, model, assets, font compiler and vector |
 | [Post effects](../crates/engine/post/) | Declare image operations, validate GLSL and emit pack and preview resources | Model, plus assets for native builds |
-| [Runtime](../crates/engine/runtime/) | Register surfaces, select active effects and hold model and session state | Spatial, render, model, post effects and localization |
+| [Runtime](../crates/engine/runtime/) | Register surfaces, track observable fields, select effects and hold model and session state | [Observable derive](../crates/engine/runtime-macros/), spatial, render, model, post effects and localization |
 | [Preview](../crates/preview/) | Run programs, inspect frames and serve the workbench | Engine crates |
 | [Facade](../crates/forma/) | Application imports through `forma::prelude` and `forma::drawing` | Engine, widgets and optional preview |
 | [Tools](../crates/tools/) | CLI, validation, export and packaging | Engine, [native fonts](../crates/native-fonts/) and preview |

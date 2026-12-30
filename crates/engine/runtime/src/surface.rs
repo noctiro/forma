@@ -1,14 +1,16 @@
 //! Typed surface declarations.
-use super::{Session, Viewer};
+use super::{Read, Session, Viewer};
 use forma_model::{
     Binding, Capabilities, EngineError, FormValues, NativeForm, Resolved, Theme, View,
 };
 use forma_render::HudPlacement;
+use smol_str::SmolStr;
 use std::{fmt, sync::Arc};
 
 /// The stable name used by hosts, routes and navigation.
+/// Short names live inline. Cloning a longer name shares its storage.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SurfaceId(String);
+pub struct SurfaceId(SmolStr);
 impl SurfaceId {
     /// Borrow the name used for lookup in [`crate::Program::surface`].
     pub fn as_str(&self) -> &str {
@@ -17,7 +19,7 @@ impl SurfaceId {
 }
 impl From<String> for SurfaceId {
     fn from(s: String) -> Self {
-        Self(s)
+        Self(s.into())
     }
 }
 impl From<&str> for SurfaceId {
@@ -100,11 +102,12 @@ impl SurfaceKind {
     }
 }
 
-type WorldBuilder<S, M> = dyn for<'a> Fn(&'a S) -> crate::WorldView<'a, M> + Send + Sync;
-type Build<S, M> = dyn for<'a> Fn(&'a S) -> View<'a, M> + Send + Sync;
-type PersonalView<S, M> = dyn for<'a> Fn(&'a S, Viewer) -> View<'a, M> + Send + Sync;
-type FormBuilder<S> = dyn Fn(&S, forma_i18n::Localizer) -> NativeForm + Send + Sync;
-type PersonalForm<S> = dyn Fn(&S, Viewer, forma_i18n::Localizer) -> NativeForm + Send + Sync;
+type WorldBuilder<S, M> = dyn for<'a> Fn(Read<'a, S>) -> crate::WorldView<'a, M> + Send + Sync;
+type Build<S, M> = dyn for<'a> Fn(Read<'a, S>) -> View<'a, M> + Send + Sync;
+type PersonalView<S, M> = dyn for<'a> Fn(Read<'a, S>, Viewer) -> View<'a, M> + Send + Sync;
+type FormBuilder<S> = dyn Fn(Read<'_, S>, forma_i18n::Localizer) -> NativeForm + Send + Sync;
+type PersonalForm<S> =
+    dyn Fn(Read<'_, S>, Viewer, forma_i18n::Localizer) -> NativeForm + Send + Sync;
 enum Body<S, M> {
     World(Arc<WorldBuilder<S, M>>, Option<crate::world::Dependency<S>>),
     View(Arc<Build<S, M>>),
@@ -119,6 +122,10 @@ enum Body<S, M> {
     ),
 }
 /// A registered screen, HUD, world panel, native dialog or native form.
+///
+/// Pass a borrowed model for a one-off build or a [`Read`] from
+/// [`crate::Tracker::read`] to observe the fields used by the declaration.
+/// Finish the tracker after resolving deferred views and world branches.
 pub struct Surface<S, M> {
     spec: SurfaceSpec,
     kind: SurfaceKind,
@@ -164,16 +171,22 @@ impl<S, M: 'static> Surface<S, M> {
             body: Body::World(build, spec.dependency),
         }
     }
-    pub(crate) fn world_dependency(&self, model: &S) -> Option<crate::world::ScopeKey> {
+    pub(crate) fn world_dependency(&self) -> Option<&crate::world::Dependency<S>> {
         match &self.body {
-            Body::World(_, Some(key)) => Some(key(model)),
+            Body::World(_, key) => key.as_ref(),
             _ => None,
         }
     }
     /// Build a world for immediate batch resolution.
     /// # Errors
     /// Rejects non-world surfaces.
-    pub fn world_view<'a>(&self, model: &'a S) -> Result<crate::WorldView<'a, M>, EngineError> {
+    pub fn world_view<'a>(
+        &self,
+        model: impl Into<Read<'a, S>>,
+    ) -> Result<crate::WorldView<'a, M>, EngineError>
+    where
+        S: 'a,
+    {
         Self::build_world(&self.body, model)
     }
     /// Build the spatial hierarchy for the observer's effective preset.
@@ -181,24 +194,30 @@ impl<S, M: 'static> Surface<S, M> {
     /// Rejects non-world surfaces.
     pub fn world_view_for<'a>(
         &self,
-        model: &'a S,
+        model: impl Into<Read<'a, S>>,
         theme: &Theme,
-    ) -> Result<crate::WorldView<'a, M>, EngineError> {
+    ) -> Result<crate::WorldView<'a, M>, EngineError>
+    where
+        S: 'a,
+    {
         Self::build_world(self.implementation(theme), model)
     }
     fn build_world<'a>(
         body: &Body<S, M>,
-        model: &'a S,
-    ) -> Result<crate::WorldView<'a, M>, EngineError> {
+        model: impl Into<Read<'a, S>>,
+    ) -> Result<crate::WorldView<'a, M>, EngineError>
+    where
+        S: 'a,
+    {
         match body {
-            Body::World(build, _) => Ok(build(model)),
+            Body::World(build, _) => Ok(build(model.into())),
             _ => Err(EngineError::InvalidState("expected a world surface")),
         }
     }
     pub(crate) fn personal(
         spec: SurfaceSpec,
         kind: SurfaceKind,
-        build: impl for<'a> Fn(&'a S, Viewer) -> View<'a, M> + Send + Sync + 'static,
+        build: impl for<'a> Fn(Read<'a, S>, Viewer) -> View<'a, M> + Send + Sync + 'static,
     ) -> Self {
         Self {
             spec,
@@ -210,7 +229,7 @@ impl<S, M: 'static> Surface<S, M> {
     }
     pub(crate) fn personal_form(
         id: SurfaceId,
-        build: impl Fn(&S, Viewer, forma_i18n::Localizer) -> NativeForm + Send + Sync + 'static,
+        build: impl Fn(Read<'_, S>, Viewer, forma_i18n::Localizer) -> NativeForm + Send + Sync + 'static,
         submit: impl Fn(Option<FormValues>) -> M + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -241,10 +260,19 @@ impl<S, M: 'static> Surface<S, M> {
     }
 
     /// Resolve presentation outside the shared view cache.
-    pub fn post_effects(&self, model: &S, context: crate::ScreenContext<'_>) -> crate::PostEffects {
+    pub fn post_effects<'a>(
+        &self,
+        model: impl Into<Read<'a, S>>,
+        context: crate::ScreenContext<'_>,
+    ) -> crate::PostEffects
+    where
+        S: 'a,
+    {
         self.effects
             .as_ref()
-            .map_or_else(Default::default, |effects| effects.resolve(model, context))
+            .map_or_else(Default::default, |effects| {
+                effects.resolve(model.into(), context)
+            })
     }
 
     /// Whether rendering requires a specific connection.
@@ -254,7 +282,7 @@ impl<S, M: 'static> Surface<S, M> {
     pub(crate) fn view(
         spec: SurfaceSpec,
         kind: SurfaceKind,
-        f: impl for<'a> Fn(&'a S) -> View<'a, M> + Send + Sync + 'static,
+        f: impl for<'a> Fn(Read<'a, S>) -> View<'a, M> + Send + Sync + 'static,
     ) -> Self {
         Self {
             spec,
@@ -266,7 +294,7 @@ impl<S, M: 'static> Surface<S, M> {
     }
     pub(crate) fn form(
         id: SurfaceId,
-        build: impl Fn(&S, forma_i18n::Localizer) -> NativeForm + Send + Sync + 'static,
+        build: impl Fn(Read<'_, S>, forma_i18n::Localizer) -> NativeForm + Send + Sync + 'static,
         submit: impl Fn(Option<FormValues>) -> M + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -295,12 +323,15 @@ impl<S, M: 'static> Surface<S, M> {
     /// # Errors
     ///
     /// Rejects form surfaces and invalid declarations.
-    pub fn resolve(
+    pub fn resolve<'a>(
         &self,
-        model: &S,
+        model: impl Into<Read<'a, S>>,
         theme: &Theme,
         session: &Session,
-    ) -> Result<Resolved<Binding<M>>, EngineError> {
+    ) -> Result<Resolved<Binding<M>>, EngineError>
+    where
+        S: 'a,
+    {
         self.compose(model, theme, session).map(Into::into)
     }
     /// Resolve a mounted subtree before wrapping it in host-specific layers.
@@ -309,44 +340,53 @@ impl<S, M: 'static> Surface<S, M> {
     ///
     /// Rejects form surfaces and invalid view declarations, including unsupported surface
     /// features.
-    pub fn compose(
+    pub fn compose<'a>(
         &self,
-        model: &S,
+        model: impl Into<Read<'a, S>>,
         theme: &Theme,
         session: &Session,
-    ) -> Result<forma_model::Node<Binding<M>>, EngineError> {
+    ) -> Result<forma_model::Node<Binding<M>>, EngineError>
+    where
+        S: 'a,
+    {
         self.compose_for(model, theme, session, None)
     }
     /// Resolve the presentation for a particular connection.
     ///
     /// # Errors
     /// Returns an error for personal content without a viewer or for forms.
-    pub fn compose_for(
+    pub fn compose_for<'a>(
         &self,
-        model: &S,
+        model: impl Into<Read<'a, S>>,
         theme: &Theme,
         session: &Session,
         viewer: Option<Viewer>,
-    ) -> Result<forma_model::Node<Binding<M>>, EngineError> {
+    ) -> Result<forma_model::Node<Binding<M>>, EngineError>
+    where
+        S: 'a,
+    {
         self.compose_localized(model, theme, session, viewer, None)
     }
     /// Resolve a surface using the host's negotiated locale.
     ///
     /// # Errors
     /// Returns an error for personal content without a viewer or for forms.
-    pub fn compose_localized(
+    pub fn compose_localized<'a>(
         &self,
-        model: &S,
+        model: impl Into<Read<'a, S>>,
         theme: &Theme,
         session: &Session,
         viewer: Option<Viewer>,
         locale: Option<forma_i18n::Localizer>,
-    ) -> Result<forma_model::Node<Binding<M>>, EngineError> {
+    ) -> Result<forma_model::Node<Binding<M>>, EngineError>
+    where
+        S: 'a,
+    {
         let view = match self.implementation(theme) {
-            Body::View(build) => build(model),
+            Body::View(build) => build(model.into()),
             Body::World(..) => return Err(EngineError::InvalidState("use world_view for a world")),
             Body::Personal(build) => build(
-                model,
+                model.into(),
                 viewer.ok_or(EngineError::InvalidState("personal view requires a viewer"))?,
             ),
             _ => return Err(EngineError::InvalidState("use fields for a native form")),
@@ -378,23 +418,36 @@ impl<S, M: 'static> Surface<S, M> {
         Ok(tree)
     }
     /// Produce native form fields for the current model.
-    pub fn fields(&self, model: &S) -> Option<NativeForm> {
+    pub fn fields<'a>(&self, model: impl Into<Read<'a, S>>) -> Option<NativeForm>
+    where
+        S: 'a,
+    {
         self.fields_for(model, None)
     }
     /// Build form fields after resolving the connection.
-    pub fn fields_for(&self, model: &S, viewer: Option<Viewer>) -> Option<NativeForm> {
+    pub fn fields_for<'a>(
+        &self,
+        model: impl Into<Read<'a, S>>,
+        viewer: Option<Viewer>,
+    ) -> Option<NativeForm>
+    where
+        S: 'a,
+    {
         self.fields_localized(model, viewer, Default::default())
     }
     /// Resolve native fields once. A later language change never rewrites submitted IDs.
-    pub fn fields_localized(
+    pub fn fields_localized<'a>(
         &self,
-        model: &S,
+        model: impl Into<Read<'a, S>>,
         viewer: Option<Viewer>,
         locale: forma_i18n::Localizer,
-    ) -> Option<NativeForm> {
+    ) -> Option<NativeForm>
+    where
+        S: 'a,
+    {
         match &self.body {
-            Body::NativeForm(build, _) => Some(build(model, locale)),
-            Body::PersonalForm(build, _) => Some(build(model, viewer?, locale)),
+            Body::NativeForm(build, _) => Some(build(model.into(), locale)),
+            Body::PersonalForm(build, _) => Some(build(model.into(), viewer?, locale)),
             _ => None,
         }
     }

@@ -1,4 +1,5 @@
 //! Adapter between a shared program and Pumpkin mount lifetimes.
+mod bounds;
 mod scroll;
 mod shared;
 mod timers;
@@ -22,8 +23,7 @@ type External<E> = dyn Fn(&EventContext<'_>, E) -> Result<(), Error> + Send + Sy
 
 /// One shared model. Mounts created from the host have independent input state.
 ///
-/// Use [`Program::with_model`] when some messages only navigate or update a
-/// local session. Reading the model preserves the snapshot and its memoized
+/// Reading the model preserves the snapshot and its memoized
 /// views. A write schedules subscribed mounts after command validation.
 /// Reducers run outside the lock. A competing write invalidates the pending
 /// result, including commands that depended on the earlier snapshot.
@@ -135,7 +135,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
         self.state.read(|state| read(state.model()))
     }
 
-    fn reduce(
+    pub(crate) fn reduce(
         &self,
         message: M,
         context: forma_runtime::UpdateContext,
@@ -194,10 +194,18 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
     ///
     /// Rejects unknown identifiers and non-HUD surfaces.
     pub fn hud(&self, id: &str) -> Result<Hud, Error> {
-        let SurfaceKind::Hud(layout) = self.program.surface(id)?.kind() else {
+        // The host validated unique IDs before mounting. Its program is
+        // immutable, so resolve the HUD once, even for a long surface list.
+        let (index, surface) = self
+            .program
+            .surfaces()
+            .iter()
+            .enumerate()
+            .find(|(_, surface)| surface.id().as_str() == id)
+            .ok_or_else(|| EngineError::Field(format!("expected one surface named '{id}'")))?;
+        let SurfaceKind::Hud(layout) = surface.kind() else {
             return Err(Error::InvalidInput("expected a HUD"));
         };
-        let id: SurfaceId = id.into();
         let program = Arc::clone(&self.program);
         let initial = Arc::clone(&self.initial);
         let views = Arc::clone(&self.hud_layers);
@@ -205,34 +213,58 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
         let locales = Arc::clone(&self.locales);
         let slot = Arc::clone(&viewer);
         let content = self.state.bind_snapshot(move |store, placement| {
-            let surface = program.surface(id.as_str())?;
-            let locale = locales.resolve(program.catalog(), slot.get().copied());
-            let prefs = program.preferences(surface, store.model(), slot.get().copied());
+            let surface = &program.surfaces()[index];
+            let viewer = slot.get().copied();
+            let locale = locales.resolve(program.catalog(), viewer);
+            let personal = forma_runtime::Tracker::default();
+            let prefs = viewer
+                .filter(|_| program.uses_viewer_theme(surface))
+                .map(|viewer| program.viewer_preferences(personal.read(store.model()), viewer));
             let build = || {
-                let theme = program.surface_theme(surface, &prefs, Default::default());
+                let tracker = forma_runtime::Tracker::default();
+                let defaults = Default::default();
+                let theme = program.surface_theme(
+                    surface,
+                    prefs.as_ref().unwrap_or(&defaults),
+                    Default::default(),
+                );
                 let root = surface.compose_localized(
-                    store.model(),
+                    tracker.read(store.model()),
                     &theme,
                     &initial,
-                    slot.get().copied(),
+                    viewer,
                     locale,
                 )?;
                 let bound = BoundView::themed(root, placement, &theme)?;
-                if !bound.values.is_empty() {
+                if bound.values.is_some() {
                     return Err(EngineError::InvalidState("hud must be passive"));
                 }
                 Ok(BoundView {
+                    dependencies: tracker.finish(),
                     post_effects: Default::default(),
                     publication: None,
                     view: bound.view,
-                    values: Arc::default(),
+                    values: None,
                 })
             };
-            if surface.is_memoized() {
-                views.resolve(&id, (&prefs, locale), store, &initial, placement, build)
+            let resolved = if surface.is_memoized() {
+                views.resolve(
+                    surface.id(),
+                    (prefs.as_ref(), locale),
+                    store,
+                    &initial,
+                    placement,
+                    build,
+                )
             } else {
                 build()
+            };
+            if prefs.is_none() {
+                return resolved;
             }
+            let mut bound = resolved?;
+            bound.dependencies.include(&personal.finish());
+            Ok(bound)
         });
         let mut hud = Hud::new(content).placement(layout);
         hud.viewer = Some(viewer);
@@ -260,7 +292,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
         let id = owner.id.clone();
         let mut mount = forma_runtime::world::WorldMount::default();
         let mut grants = std::collections::HashSet::new();
-        let mut bounds = std::collections::HashMap::new();
+        let mut bounds = std::collections::HashMap::<_, bounds::PendingBounds>::new();
         let mut visible_models = std::collections::HashMap::new();
         let build: crate::api::scene::Build = Box::new(move |request| {
             let (inputs, now, force, commands, engine) = match request {
@@ -285,6 +317,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
                     }
                     let audience: std::collections::HashSet<_> =
                         inputs.iter().map(|i| i.user.viewer()).collect();
+                    bounds.retain(|viewer, _| audience.contains(viewer));
                     grants.retain(|viewer| {
                         let keep = audience.contains(viewer);
                         if !keep {
@@ -358,32 +391,24 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramHos
             };
             host.state.read(|store| {
                 let surface = host.program.surface(id.as_str())?;
-                bounds
-                    .retain(|user, _| inputs.iter().any(|l| l.offer.is_some() && &l.user == user));
                 let mut observers = Vec::with_capacity(inputs.len());
                 for login in inputs {
                     let viewer = login.user.viewer();
                     if let Some(offer) = &login.offer {
-                        if bounds
-                            .get(&login.user)
-                            .is_none_or(|(rev, _)| *rev != store.revision())
-                        {
-                            let geometry = if let Some(build) = &declaration {
-                                build().bounds_for(viewer)
-                            } else {
-                                let prefs =
-                                    host.program
-                                        .preferences(surface, store.model(), Some(viewer));
+                        let geometry =
+                            bounds.entry(viewer).or_default().resolve(store, |model| {
+                                if let Some(build) = &declaration {
+                                    return Ok(build().bounds_for(viewer));
+                                }
+                                let prefs = host.program.preferences(surface, model, Some(viewer));
                                 let theme =
                                     host.program
                                         .surface_theme(surface, &prefs, Default::default());
-                                surface
-                                    .world_view_for(store.model(), &theme)?
-                                    .bounds_for(viewer)
-                            };
-                            bounds.insert(login.user, (store.revision(), geometry));
-                        }
-                        offer.set(login.near(&bounds[&login.user].1));
+                                Ok(surface.world_view_for(model, &theme)?.bounds_for(viewer))
+                            })?;
+                        offer.set(login.near(geometry));
+                    } else if !bounds.is_empty() {
+                        bounds.remove(&viewer);
                     }
                     if grants.insert(viewer) {
                         mount.grant(viewer);
@@ -480,29 +505,33 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
                 .host
                 .locales
                 .resolve(mount.host.program.catalog(), mount.viewer.get().copied());
-            let prefs =
-                mount
-                    .host
-                    .program
-                    .preferences(surface, store.model(), mount.viewer.get().copied());
+            let personal = forma_runtime::Tracker::default();
+            let prefs = mount.host.program.preferences(
+                surface,
+                personal.read(store.model()),
+                mount.viewer.get().copied(),
+            );
             let build = || {
+                let tracker = forma_runtime::Tracker::default();
                 let theme = mount
                     .host
                     .program
                     .surface_theme(surface, &prefs, Default::default());
                 let root = surface.compose_localized(
-                    store.model(),
+                    tracker.read(store.model()),
                     &theme,
                     &session,
                     mount.viewer.get().copied(),
                     locale,
                 )?;
-                BoundView::themed(root, placement, &theme)
+                let mut bound = BoundView::themed(root, placement, &theme)?;
+                bound.dependencies = tracker.finish();
+                Ok(bound)
             };
             let mut bound = if surface.is_memoized() {
                 mount.host.views.resolve(
                     &mount.id,
-                    (&prefs, locale),
+                    (Some(&prefs), locale),
                     store,
                     &session,
                     placement,
@@ -525,7 +554,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
             if let Some(&viewer) = mount.viewer.get() {
                 bound.post_effects = Some(
                     surface.post_effects(
-                        store.model(),
+                        personal.read(store.model()),
                         forma_runtime::ScreenContext {
                             viewer,
                             preferences: &prefs,
@@ -538,6 +567,7 @@ impl<S: Clone + Send + Sync + 'static, M: Send + 'static, E: 'static> ProgramMou
                     ),
                 );
             }
+            bound.dependencies.include(&personal.finish());
             Ok(bound)
         })
     }
